@@ -14,6 +14,46 @@ import styles from '../styles/Escritorios.module.css';
 const WHATSAPP_BASE =
   'https://wa.me/5561999629819?text=Ol%C3%A1%2C%20gostaria%20de%20contratar%20estagi%C3%A1rios%20para%20minha%20empresa.';
 
+const GOOGLE_ADS_ID = 'AW-16542837413';
+const FORM_CONVERSION_SEND_TO = 'AW-16542837413/LmZFCIHRpMMdEKXVntA9';
+const WHATSAPP_CONVERSION_SEND_TO = 'AW-16542837413/GeCUCITRpMMdEKXVntA9';
+
+type GtagFn = (
+  command: 'config' | 'event',
+  target: string,
+  params?: {
+    send_to: string;
+    value: number;
+    currency: string;
+  }
+) => void;
+
+let googleAdsConfigured = false;
+
+function readGtag(): GtagFn | null {
+  if (typeof window === 'undefined') return null;
+  const gtag = (window as Window & { gtag?: GtagFn }).gtag;
+  if (typeof gtag !== 'function') return null;
+  return gtag;
+}
+
+function ensureGoogleAdsConfig(gtag: GtagFn) {
+  if (googleAdsConfigured) return;
+  gtag('config', GOOGLE_ADS_ID);
+  googleAdsConfigured = true;
+}
+
+function trackGoogleAdsConversion(sendTo: string) {
+  const gtag = readGtag();
+  if (!gtag) return;
+  ensureGoogleAdsConfig(gtag);
+  gtag('event', 'conversion', {
+    send_to: sendTo,
+    value: 1.0,
+    currency: 'BRL',
+  });
+}
+
 export default function EscritoriosPage() {
   const [form, setForm] = useState<DynamicForm | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -51,6 +91,16 @@ export default function EscritoriosPage() {
     loadForm();
   }, [loadForm]);
 
+  useEffect(() => {
+    const gtag = readGtag();
+    if (!gtag) return;
+    ensureGoogleAdsConfig(gtag);
+  }, []);
+
+  const handleWhatsappClick = useCallback(() => {
+    trackGoogleAdsConversion(WHATSAPP_CONVERSION_SEND_TO);
+  }, []);
+
   const handleChange = (field: FormField, value: string) => {
     setAnswers((prev) => ({ ...prev, [field.name]: value }));
   };
@@ -73,6 +123,7 @@ export default function EscritoriosPage() {
         `https://wa.me/5561999629819?text=${encodeURIComponent(message)}`
       );
       setSuccess(true);
+      trackGoogleAdsConversion(FORM_CONVERSION_SEND_TO);
     } catch (err) {
       console.error('Erro ao enviar formulário:', err);
       setError('Não foi possível enviar. Tente novamente.');
@@ -180,6 +231,7 @@ export default function EscritoriosPage() {
                     href={WHATSAPP_BASE}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={handleWhatsappClick}
                   >
                     Quero contratar estagiários
                   </a>
@@ -261,6 +313,7 @@ export default function EscritoriosPage() {
                   href="https://wa.me/5561999629819?text=Ol%C3%A1%2C%20quero%20entender%20como%20contratar%20estagi%C3%A1rios."
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={handleWhatsappClick}
                 >
                   Falar com a equipe
                 </a>
@@ -466,6 +519,7 @@ export default function EscritoriosPage() {
                   href={WHATSAPP_BASE}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={handleWhatsappClick}
                 >
                   Quero falar com a equipe
                 </a>
