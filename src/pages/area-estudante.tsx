@@ -1,7 +1,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { isStudentAccountEmail } from '../lib/studentAuth';
 import { buildEntrevistaConfirmacaoMessage } from '../lib/entrevistaMessage';
@@ -59,6 +59,7 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
   const [tcePreview, setTcePreview] = useState<TcePreview | null>(null);
   const [documentError, setDocumentError] = useState('');
   const [generatingCertificate, setGeneratingCertificate] = useState('');
+  const openedVacancyRef = useRef('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
@@ -85,9 +86,10 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
   }, [menuOpen, accountMenuOpen]);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || !router.isReady) return;
     if (!user) {
-      void router.replace('/acesso-estudante');
+      const requestedVacancy = router.query.vaga;
+      void router.replace(typeof requestedVacancy === 'string' && requestedVacancy ? { pathname: '/acesso-estudante', query: { vaga: requestedVacancy } } : '/acesso-estudante');
       return;
     }
     if (!isStudentAccountEmail(user.email)) {
@@ -104,7 +106,10 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
     let active = true;
     const load = async () => {
       try {
-        const ownProfile = await estagiariosService.getById(user.uid);
+        let ownProfile = await estagiariosService.getById(user.uid);
+        if (!ownProfile) {
+          ownProfile = await estagiariosService.getByAuthUid(user.uid).catch(() => null);
+        }
         if (!ownProfile) throw new Error('Cadastro não encontrado.');
         if (!active) return;
         setProfile(ownProfile);
@@ -138,6 +143,17 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
     void load();
     return () => { active = false; };
   }, [user, loading, router]);
+
+  useEffect(() => {
+    const requestedVacancy = router.query.vaga;
+    if (!router.isReady || typeof requestedVacancy !== 'string' || openedVacancyRef.current === requestedVacancy || vacanciesLoading) return;
+    const match = vacancies.find((item) => item.id === requestedVacancy);
+    openedVacancyRef.current = requestedVacancy;
+    if (match) {
+      setTab('vagas');
+      setSelectedVacancy(match);
+    }
+  }, [router.isReady, router.query.vaga, vacancies, vacanciesLoading]);
 
   const activeInternships = internships.filter((item) => item.active);
   const pastInternships = internships.filter((item) => !item.active);

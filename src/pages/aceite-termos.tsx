@@ -11,6 +11,7 @@ import { clientesService } from '../services/firebase';
 import {
   downloadBlobAsFile,
   generateTermosAceitePdfBlob,
+  loadTermosLogoDataUrl,
 } from '../services/termosAceitePdfService';
 import { driveStorageService } from '../services/driveStorageService';
 import { getSupabaseBrowserClient } from '../lib/supabaseClient';
@@ -176,7 +177,8 @@ export default function AceiteTermosPage() {
       const aceitoEm = new Date();
       const cargo = cargoSignatario.trim();
       const email = emailSignatario.trim();
-      const pdfBlob = generateTermosAceitePdfBlob({
+      const logoDataUrl = await loadTermosLogoDataUrl();
+      const pdfBlob = await generateTermosAceitePdfBlob({
         razaoSocial: cliente.razaoSocial,
         nomeFantasia: cliente.nomeFantasia,
         cnpj: cliente.cnpj,
@@ -185,6 +187,7 @@ export default function AceiteTermosPage() {
         emailSignatario: email || undefined,
         aceitoEm,
         versaoTermos: VERSAO_TERMOS,
+        logoDataUrl,
       });
 
       let pdfDrivePath: string | undefined;

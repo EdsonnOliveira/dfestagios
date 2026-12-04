@@ -1,8 +1,9 @@
 import { browserLocalPersistence, browserSessionPersistence, createUserWithEmailAndPassword, deleteUser, setPersistence, signInWithEmailAndPassword } from 'firebase/auth';
-import { doc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { deleteObject, ref, uploadBytes } from 'firebase/storage';
 import { auth, db, storage } from '../lib/firebase';
 import { studentAuthEmail } from '../lib/studentAuth';
+import { estagiariosService } from './firebase';
 import type { Estagiario } from '../types/firebase';
 
 type StudentProfile = Omit<Estagiario, 'id' | 'createdAt' | 'updatedAt' | 'authUid' | 'curriculoStoragePath' | 'curriculoNome'>;
@@ -36,10 +37,46 @@ export async function registerStudent(profile: StudentProfile, password: string,
   }
 }
 
+function profileUpdatedTime(value: Date | { toDate?: () => Date } | string | number | undefined): number {
+  if (!value) return 0;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'object') {
+    try {
+      const parsed = value.toDate ? value.toDate().getTime() : 0;
+      return Number.isNaN(parsed) ? 0 : parsed;
+    } catch {
+      return 0;
+    }
+  }
+  const parsed = new Date(value).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+async function linkStudentProfileIfNeeded(cpf: string, uid: string): Promise<void> {
+  const ownSnap = await getDoc(doc(db, 'estagiarios', uid));
+  if (ownSnap.exists()) return;
+  const matches = await estagiariosService.getByCpf(cpf);
+  if (matches.length === 0) return;
+  const latest = [...matches].sort((a, b) => profileUpdatedTime(b.updatedAt) - profileUpdatedTime(a.updatedAt))[0];
+  const { id, ...fields } = latest;
+  void id;
+  await setDoc(doc(db, 'estagiarios', uid), {
+    ...fields,
+    authUid: uid,
+    updatedAt: new Date(),
+  });
+  await Promise.all(
+    matches
+      .filter((item) => item.id && item.id !== uid)
+      .map((item) => updateDoc(doc(db, 'estagiarios', item.id!), { authUid: uid }).catch(() => undefined))
+  );
+}
+
 export async function signInStudent(cpf: string, password: string, remember = false): Promise<void> {
   const email = await studentAuthEmail(cpf);
   await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
-  await signInWithEmailAndPassword(auth, email, password);
+  const credential = await signInWithEmailAndPassword(auth, email, password);
+  await linkStudentProfileIfNeeded(cpf, credential.user.uid).catch(() => undefined);
 }
 
 export type StudentProfileUpdate = {

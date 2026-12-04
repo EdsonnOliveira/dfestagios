@@ -407,6 +407,10 @@ export default function EntrevistasPage() {
   const [contratoSearch, setContratoSearch] = useState('');
   const [contratoLinks, setContratoLinks] = useState<ContratoLinkItem[]>([]);
   const [loadingContratos, setLoadingContratos] = useState(false);
+  const [editingContratoLinkId, setEditingContratoLinkId] = useState<string | null>(null);
+  const [editContratoNome, setEditContratoNome] = useState('');
+  const [editContratoTelefone, setEditContratoTelefone] = useState('');
+  const [savingContratoEdit, setSavingContratoEdit] = useState(false);
   const [draggingEntrevistaId, setDraggingEntrevistaId] = useState<string | null>(null);
   const [dropTargetIso, setDropTargetIso] = useState<string | null>(null);
   const skipClickAfterDragRef = useRef(false);
@@ -1261,6 +1265,83 @@ export default function EntrevistasPage() {
       toast.error('Erro ao cancelar link de contrato.');
     } finally {
       setLoadingContratos(false);
+    }
+  };
+
+  const handleStartEditContratoLink = (item: ContratoLinkItem) => {
+    setEditingContratoLinkId(item.id);
+    setEditContratoNome(item.candidatoNome);
+    setEditContratoTelefone(maskPhone(item.telefone));
+  };
+
+  const handleCancelEditContratoLink = () => {
+    setEditingContratoLinkId(null);
+    setEditContratoNome('');
+    setEditContratoTelefone('');
+  };
+
+  const handleSaveEditContratoLink = async () => {
+    const item = contratoLinks.find((link) => link.id === editingContratoLinkId);
+    if (!item?.estagiarioId || !item.clienteId) return;
+    const nome = editContratoNome.trim();
+    const telefoneDigits = editContratoTelefone.replace(/\D/g, '');
+    if (!nome || !telefoneDigits) {
+      toast.error('Informe nome e telefone do candidato.');
+      return;
+    }
+    if (telefoneDigits.length < 10 || telefoneDigits.length > 11) {
+      toast.error('Informe um telefone válido com DDD.');
+      return;
+    }
+    try {
+      setSavingContratoEdit(true);
+      await estagiariosService.update(item.estagiarioId, {
+        nome,
+        telefone1: telefoneDigits,
+      });
+      const vinculados = await entrevistaCandidatosService.getByEstagiarioId(item.estagiarioId);
+      await Promise.all(
+        vinculados
+          .filter((candidato) => candidato.id)
+          .map((candidato) =>
+            entrevistaCandidatosService.update(candidato.id!, {
+              nome,
+              telefone: telefoneDigits,
+            })
+          )
+      );
+      const clienteLinks = await clienteContratoLinksService.getByClienteId(item.clienteId);
+      await Promise.all(
+        clienteLinks
+          .filter((link) => link.id && link.estagiarioId === item.estagiarioId)
+          .map((link) =>
+            clienteContratoLinksService.update(link.id!, {
+              nome,
+              telefone: telefoneDigits,
+            })
+          )
+      );
+      setContratoLinks((prev) =>
+        prev.map((link) =>
+          link.estagiarioId === item.estagiarioId &&
+          link.clienteId === item.clienteId
+            ? { ...link, candidatoNome: nome, telefone: telefoneDigits }
+            : link
+        )
+      );
+      const syncCandidato = (candidato: EntrevistaCandidato) =>
+        candidato.estagiarioId === item.estagiarioId
+          ? { ...candidato, nome, telefone: telefoneDigits }
+          : candidato;
+      setAllCandidatos((prev) => prev.map(syncCandidato));
+      setCandidatos((prev) => prev.map(syncCandidato));
+      handleCancelEditContratoLink();
+      toast.success('Dados atualizados.');
+    } catch (error) {
+      console.error(error);
+      toast.error('Erro ao atualizar dados.');
+    } finally {
+      setSavingContratoEdit(false);
     }
   };
 
@@ -2670,6 +2751,7 @@ export default function EntrevistasPage() {
             setShowContratosModal(false);
             setContratoFiltro('todos');
             setContratoSearch('');
+            handleCancelEditContratoLink();
           }}
         >
           <div className="bg-white dark:bg-slate-800 rounded-xl shadow-xl w-full max-w-4xl max-h-[90vh] overflow-y-auto p-6">
@@ -2718,54 +2800,102 @@ export default function EntrevistasPage() {
                     key={item.id}
                     className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-2"
                   >
-                    <div>
-                      <p className="font-medium text-gray-900 dark:text-gray-100">
-                        {item.empresaNome}
-                      </p>
-                      <p className="text-sm text-gray-600 dark:text-gray-300">
-                        {item.candidatoNome}
-                      </p>
-                      {item.telefone && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {buildWhatsAppUrl(item.telefone) ? (
-                            <a
-                              href={buildWhatsAppUrl(item.telefone)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-green-700 dark:text-green-400 hover:underline"
-                            >
-                              {maskPhone(item.telefone)}
-                            </a>
-                          ) : (
-                            maskPhone(item.telefone)
-                          )}
-                        </p>
-                      )}
-                      <p className="text-xs mt-1 text-[#004085] dark:text-blue-400">
-                        {ENTREVISTA_CANDIDATO_STATUS_LABELS[item.status]}
-                      </p>
-                    </div>
-                    {item.link && (
-                      <div className="flex flex-wrap gap-2 shrink-0">
+                    {editingContratoLinkId === item.id ? (
+                      <div className="flex-1 grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto_auto] gap-2">
+                        <input
+                          type="text"
+                          placeholder="Nome"
+                          value={editContratoNome}
+                          onChange={(e) => setEditContratoNome(e.target.value)}
+                          className={inputClass}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Telefone"
+                          value={editContratoTelefone}
+                          onChange={(e) =>
+                            setEditContratoTelefone(maskPhone(e.target.value))
+                          }
+                          className={inputClass}
+                        />
                         <button
                           type="button"
-                          onClick={() => void handleCopyContratoLink(item.link)}
-                          className="px-3 py-1.5 rounded-lg bg-[#004085] hover:bg-[#0056B3] text-white text-sm"
+                          onClick={() => void handleSaveEditContratoLink()}
+                          disabled={savingContratoEdit}
+                          className="px-3 py-1.5 rounded-lg bg-[#004085] hover:bg-[#0056B3] text-white text-sm disabled:opacity-50"
                         >
-                          Copiar link
+                          Salvar
                         </button>
-                        {(item.status === 'contrato_pendente' ||
-                          item.status === 'contrato_preenchido') && (
-                          <button
-                            type="button"
-                            onClick={() => void handleCancelContratoLink(item)}
-                            disabled={loadingContratos}
-                            className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-700 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 text-sm disabled:opacity-50"
-                          >
-                            Cancelar
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={handleCancelEditContratoLink}
+                          className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 text-sm"
+                        >
+                          Cancelar
+                        </button>
                       </div>
+                    ) : (
+                      <>
+                        <div>
+                          <p className="font-medium text-gray-900 dark:text-gray-100">
+                            {item.empresaNome}
+                          </p>
+                          <p className="text-sm text-gray-600 dark:text-gray-300">
+                            {item.candidatoNome}
+                          </p>
+                          {item.telefone && (
+                            <p className="text-xs text-gray-500 dark:text-gray-400">
+                              {buildWhatsAppUrl(item.telefone) ? (
+                                <a
+                                  href={buildWhatsAppUrl(item.telefone)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-green-700 dark:text-green-400 hover:underline"
+                                >
+                                  {maskPhone(item.telefone)}
+                                </a>
+                              ) : (
+                                maskPhone(item.telefone)
+                              )}
+                            </p>
+                          )}
+                          <p className="text-xs mt-1 text-[#004085] dark:text-blue-400">
+                            {ENTREVISTA_CANDIDATO_STATUS_LABELS[item.status]}
+                          </p>
+                        </div>
+                        {item.link && (
+                          <div className="flex flex-wrap gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyContratoLink(item.link)}
+                              className="px-3 py-1.5 rounded-lg bg-[#004085] hover:bg-[#0056B3] text-white text-sm"
+                            >
+                              Copiar link
+                            </button>
+                            {item.estagiarioId && (
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditContratoLink(item)}
+                                disabled={loadingContratos}
+                                className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 text-sm disabled:opacity-50"
+                              >
+                                Editar
+                              </button>
+                            )}
+                            {(item.status === 'contrato_pendente' ||
+                              item.status === 'contrato_preenchido') && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCancelContratoLink(item)}
+                                disabled={loadingContratos}
+                                className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-700 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 text-sm disabled:opacity-50"
+                              >
+                                Cancelar
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 ))}

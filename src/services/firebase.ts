@@ -135,6 +135,18 @@ export const estagiariosService = {
     return { id: snap.id, ...snap.data() } as Estagiario;
   },
 
+  async getByAuthUid(authUid: string): Promise<Estagiario | null> {
+    if (!authUid.trim()) return null;
+    const q = query(collection(db, 'estagiarios'), where('authUid', '==', authUid));
+    const querySnapshot = await getDocs(q);
+    if (querySnapshot.empty) return null;
+    const docSnap = querySnapshot.docs[0];
+    return {
+      id: docSnap.id,
+      ...docSnap.data(),
+    } as Estagiario;
+  },
+
   async toggleStatus(id: string, currentStatus: 'ativo' | 'inativo', motivoInativacao?: string) {
     const docRef = doc(db, 'estagiarios', id);
     const newStatus = currentStatus === 'ativo' ? 'inativo' : 'ativo';

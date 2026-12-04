@@ -1,8 +1,9 @@
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import PublicIcon from './PublicIcon';
 import { entrevistasService } from '../services/firebase';
 import type { Entrevista } from '../types/firebase';
-import { getAvailableVacancies, vacancyAudience, vacancyLocation, vacancyWhatsAppUrl } from '../lib/publicVacancies';
+import { getAvailableVacancies, vacancyAudience, vacancyLocation } from '../lib/publicVacancies';
 import styles from '../styles/PublicMarketing.module.css';
 
 export function usePublicVacancies() {
@@ -58,9 +59,9 @@ export function VacancyCard({ vacancy }: { vacancy: Entrevista }) {
           {vacancy.horarioTrabalho && <span>Horário: {vacancy.horarioTrabalho}</span>}
           {audience && <span>{audience === 'ambos' ? 'Moças e rapazes' : `Somente ${audience === 'mocas' ? 'moças' : 'rapazes'}`}</span>}
         </div>
-        <a href={vacancyWhatsAppUrl(vacancy)} target="_blank" rel="noopener noreferrer" className={styles.applyButton}>
+        <Link href={{ pathname: '/acesso-estudante', query: { vaga: vacancy.id } }} className={styles.applyButton}>
           Candidatar-se <span aria-hidden="true">→</span>
-        </a>
+        </Link>
       </div>
     </article>
   );

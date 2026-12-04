@@ -1,7 +1,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import PublicIcon from '../components/PublicIcon';
 import { useAuth } from '../hooks/useAuth';
 import { isStudentAccountEmail } from '../lib/studentAuth';
@@ -20,16 +20,22 @@ export default function AcessoEstudante() {
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
+  const vacancyId = typeof router.query.vaga === 'string' ? router.query.vaga : '';
+  const destination = useMemo(
+    () => (vacancyId ? { pathname: '/vagas-disponiveis', query: { vaga: vacancyId } } : '/area-estudante'),
+    [vacancyId]
+  );
+
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || !router.isReady) return;
     if (user && isStudentAccountEmail(user.email)) {
-      void router.replace('/area-estudante');
+      void router.replace(destination);
       return;
     }
     if (user && !isStudentAccountEmail(user.email)) {
       setInfo('Há uma sessão do painel administrativo neste navegador. Entre com CPF e senha do estudante para acessar a área do aluno.');
     }
-  }, [authLoading, user, router]);
+  }, [authLoading, user, router, destination]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,7 +47,7 @@ export default function AcessoEstudante() {
         await authService.signOut();
       }
       await signInStudent(cpf, password, remember);
-      await router.push('/area-estudante');
+      await router.push(destination);
     } catch {
       setError('CPF ou senha incorretos. Confira os dados e tente novamente.');
     } finally {
