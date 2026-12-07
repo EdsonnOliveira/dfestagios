@@ -29,8 +29,17 @@ function getProxyBaseUrl(): string {
   return `${url.replace(/\/$/, '')}/functions/v1/fisqal-proxy`;
 }
 
+function getEmailBaseUrl(): string {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!url) {
+    throw new Error('NEXT_PUBLIC_SUPABASE_URL não configurada');
+  }
+  return `${url.replace(/\/$/, '')}/functions/v1/nfse-email`;
+}
+
 async function getAuthHeaders(
-  extra?: Record<string, string>
+  extra?: Record<string, string>,
+  companyId?: string
 ): Promise<Record<string, string>> {
   const user = auth.currentUser;
   if (!user) {
@@ -41,6 +50,7 @@ async function getAuthHeaders(
   return {
     Authorization: `Bearer ${token}`,
     ...(anonKey ? { apikey: anonKey } : {}),
+    ...(companyId ? { 'X-Company-Id': companyId } : {}),
     ...extra,
   };
 }
@@ -62,9 +72,14 @@ async function parseResponse<T>(res: Response): Promise<T> {
       'message' in payload &&
       typeof (payload as { message: unknown }).message === 'string'
         ? (payload as { message: string }).message
-        : typeof payload === 'string'
-          ? payload
-          : `Erro FISQAL (${res.status})`;
+        : typeof payload === 'object' &&
+            payload !== null &&
+            'error' in payload &&
+            typeof (payload as { error: unknown }).error === 'string'
+          ? (payload as { error: string }).error
+          : typeof payload === 'string'
+            ? payload
+            : `Erro FISQAL (${res.status})`;
     throw new FisqalApiError(message, res.status);
   }
   return payload as T;
@@ -72,10 +87,12 @@ async function parseResponse<T>(res: Response): Promise<T> {
 
 async function proxyRequest<T>(
   path: string,
-  init?: RequestInit
+  init?: RequestInit,
+  companyId?: string
 ): Promise<T> {
   const headers = await getAuthHeaders(
-    init?.headers as Record<string, string> | undefined
+    init?.headers as Record<string, string> | undefined,
+    companyId
   );
   const res = await fetch(`${getProxyBaseUrl()}${path}`, {
     ...init,
@@ -88,11 +105,16 @@ async function proxyRequest<T>(
 }
 
 export const fisqalService = {
-  async listCertificates(): Promise<FisqalCertificate[]> {
-    return proxyRequest<FisqalCertificate[]>('/certificates', { method: 'GET' });
+  async listCertificates(companyId: string): Promise<FisqalCertificate[]> {
+    return proxyRequest<FisqalCertificate[]>(
+      '/certificates',
+      { method: 'GET' },
+      companyId
+    );
   },
 
   async uploadCertificate(
+    companyId: string,
     nome: string,
     password: string,
     file: File
@@ -101,7 +123,7 @@ export const fisqalService = {
     formData.append('nome', nome);
     formData.append('password', password);
     formData.append('file', file, file.name);
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(undefined, companyId);
     const res = await fetch(`${getProxyBaseUrl()}/certificates`, {
       method: 'POST',
       headers,
@@ -110,10 +132,14 @@ export const fisqalService = {
     return parseResponse<CertificateUploadResponse>(res);
   },
 
-  async testCertificate(certificateId: string): Promise<CertificateTestResponse> {
+  async testCertificate(
+    companyId: string,
+    certificateId: string
+  ): Promise<CertificateTestResponse> {
     return proxyRequest<CertificateTestResponse>(
       `/certificates/${certificateId}/test`,
-      { method: 'POST' }
+      { method: 'POST' },
+      companyId
     );
   },
 
@@ -127,11 +153,15 @@ export const fisqalService = {
     if (idempotencyKey) {
       extra['Idempotency-Key'] = idempotencyKey;
     }
-    return proxyRequest<EmitNfseResponse>('/nfse', {
-      method: 'POST',
-      headers: extra,
-      body: JSON.stringify(payload),
-    });
+    return proxyRequest<EmitNfseResponse>(
+      '/nfse',
+      {
+        method: 'POST',
+        headers: extra,
+        body: JSON.stringify(payload),
+      },
+      payload.companyId
+    );
   },
 
   async getNfseStatus(dpsId: string): Promise<NfseStatusTimeline> {
@@ -172,10 +202,28 @@ export const fisqalService = {
     );
   },
 
-  async getServiceStatus(): Promise<NfseServiceStatus> {
-    return proxyRequest<NfseServiceStatus>('/nfse/status/service', {
-      method: 'GET',
+  async getServiceStatus(companyId: string): Promise<NfseServiceStatus> {
+    return proxyRequest<NfseServiceStatus>(
+      '/nfse/status/service',
+      { method: 'GET' },
+      companyId
+    );
+  },
+
+  async sendNfseEmail(params: {
+    to: string;
+    dpsId: string;
+    clienteNome?: string;
+  }): Promise<void> {
+    const headers = await getAuthHeaders({
+      'Content-Type': 'application/json',
     });
+    const res = await fetch(getEmailBaseUrl(), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+    await parseResponse<{ ok: boolean }>(res);
   },
 };
 

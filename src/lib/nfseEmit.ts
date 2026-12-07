@@ -2,6 +2,9 @@ import { Cliente } from '../types/firebase';
 import { CreateNfseDpsDto, FiscalSettings } from '../types/fisqal';
 import { onlyDigits } from '../services/fiscalSettingsService';
 
+export const NFSE_DISCRIMINACAO_PADRAO =
+  'Prestação de serviços de agenciamento de estagiário, conforme Lei nº 11.788/2008, incluindo o recrutamento, triagem, encaminhamento e acompanhamento do estudante junto à empresa concedente do estágio.';
+
 export function parseValorServico(value: string | undefined): number {
   if (!value?.trim()) return 0;
   const normalized = value.replace(/\./g, '').replace(',', '.');
@@ -13,6 +16,19 @@ export function getDefaultCompetencia(): string {
   const now = new Date();
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}-01`;
+}
+
+export function competenciaFromVencimento(dataVencimento: Date | string): string {
+  const date =
+    dataVencimento instanceof Date
+      ? dataVencimento
+      : new Date(dataVencimento);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error('Data de vencimento inválida para competência da NFS-e');
+  }
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
   return `${year}-${month}-01`;
 }
 
@@ -30,6 +46,7 @@ export function buildEmitNfsePayload(
     companyId: string;
   }
 ): CreateNfseDpsDto {
+  const codigoNbs = onlyDigits(settings.defaultCodigoNbs).slice(0, 9);
   return {
     companyId: input.companyId,
     idDps: input.idDps,
@@ -44,6 +61,8 @@ export function buildEmitNfsePayload(
         }
       : {}),
     dataCompetencia: input.dataCompetencia,
+    opSimpNac: settings.opSimpNac.trim(),
+    regApTribSN: settings.regApTribSN.trim(),
     tomador: {
       tipoInscricao: '2',
       inscricaoFederal: onlyDigits(cliente.cnpj),
@@ -54,6 +73,7 @@ export function buildEmitNfsePayload(
       codigoServico: input.codigoServico,
       municipioIncidencia: onlyDigits(settings.codigoMunicipioEmissor),
       discriminacao: input.discriminacao,
+      ...(codigoNbs.length === 9 ? { codigoNbs } : {}),
     },
     valores: {
       valorServico: input.valorServico,

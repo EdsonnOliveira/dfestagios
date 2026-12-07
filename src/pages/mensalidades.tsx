@@ -1,19 +1,23 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 // import { useRouter } from 'next/router'; // Removido - não utilizado
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import toast from 'react-hot-toast';
 import PainelHeader from '../components/PainelHeader';
 import { AnimatedModal } from '../components/AnimatedModal';
 import ProtectedRoute from '../components/ProtectedRoute';
 import AdminRoute from '../components/AdminRoute';
 import { clientesService } from '../services/firebase';
 import { mensalidadesService, Mensalidade } from '../services/mensalidadesService';
+import { emitNfseForMensalidade } from '../services/nfseEmissionFlow';
+import { getSupabaseBrowserClient } from '../lib/supabaseClient';
 import { Cliente } from '../types/firebase';
 import { formatBolsaInputFromDigits } from '../services/rescisaoCalcService';
 
 export default function Mensalidades() {
   // const router = useRouter(); // Removido - não utilizado
+  const supabaseReady = useMemo(() => Boolean(getSupabaseBrowserClient()), []);
   const [filtroDataInicio, setFiltroDataInicio] = useState('');
   const [filtroDataFim, setFiltroDataFim] = useState('');
   const [filtroCliente, setFiltroCliente] = useState('');
@@ -695,7 +699,27 @@ export default function Mensalidades() {
       setLoadingAction(true);
       for (const id of ids) {
         const item = clientesComStatus.find(c => c.mensalidadeId === id);
-        if (item) await mensalidadesService.marcarComoPago(id, new Date(), (item.formaPagamento || 'pix') as 'pix' | 'boleto');
+        if (!item) continue;
+        await mensalidadesService.marcarComoPago(id, new Date(), (item.formaPagamento || 'pix') as 'pix' | 'boleto');
+        if (item.exigeNotaFiscal === true && supabaseReady && item.clienteId) {
+          const mensalidade = mensalidades.find((m) => m.id === id);
+          const clienteFull = clientes.find((c) => c.id === item.clienteId);
+          if (mensalidade && clienteFull) {
+            try {
+              await emitNfseForMensalidade({
+                cliente: clienteFull,
+                mensalidade,
+                origem: 'auto_pago',
+                waitAndEmail: true,
+              });
+            } catch (nfError) {
+              console.error('Erro NFS-e automática:', nfError);
+              toast.error(
+                `Parcela de ${item.razaoSocial || item.nomeFantasia || 'cliente'} paga, mas a NFS-e falhou`
+              );
+            }
+          }
+        }
       }
       await loadMensalidades();
       setSelectedParcelasIds(new Set());
@@ -705,7 +729,7 @@ export default function Mensalidades() {
     } finally {
       setLoadingAction(false);
     }
-  }, [selectedParcelasIds, clientesComStatus]);
+  }, [selectedParcelasIds, clientesComStatus, supabaseReady, mensalidades, clientes]);
 
   const marcarSelecionadasComoNaoPago = useCallback(async () => {
     const ids = Array.from(selectedParcelasIds);
@@ -878,6 +902,36 @@ export default function Mensalidades() {
       setLoadingAction(true);
       const formaPagamentoPlano = cliente.formaPagamento || 'pix';
       await mensalidadesService.marcarComoPago(cliente.mensalidadeId, new Date(), formaPagamentoPlano as 'pix' | 'boleto');
+      if (cliente.exigeNotaFiscal === true && supabaseReady && mensalidadeRef) {
+        const clienteFull =
+          clientes.find((c) => c.id === mensalidadeRef.clienteId) ||
+          (await clientesService.getById(mensalidadeRef.clienteId));
+        if (clienteFull) {
+          try {
+            const nfResult = await emitNfseForMensalidade({
+              cliente: clienteFull,
+              mensalidade: mensalidadeRef,
+              origem: 'auto_pago',
+              waitAndEmail: true,
+            });
+            if (nfResult.skipped && nfResult.reason?.includes('Já existe')) {
+              toast('Parcela paga. NFS-e já existia para esta parcela.');
+            } else if (!nfResult.skipped && nfResult.emailStatus === 'failed') {
+              toast.error('Parcela paga. NFS-e emitida, mas o e-mail falhou.');
+            } else if (!nfResult.skipped && nfResult.status === 'authorized') {
+              toast.success('Parcela paga. NFS-e emitida e e-mail processado.');
+            } else if (!nfResult.skipped) {
+              toast.success('Parcela paga. NFS-e enfileirada.');
+            }
+          } catch (nfError) {
+            const message =
+              nfError instanceof Error
+                ? nfError.message
+                : 'Erro ao emitir NFS-e automática';
+            toast.error(`Parcela paga, mas a NFS-e falhou: ${message}`);
+          }
+        }
+      }
       await loadMensalidades();
       if (ehUltimaParcelaAberta && mensalidadeRef) {
         setMensalidadeParaGerarParcelas(mensalidadeRef);
@@ -886,6 +940,45 @@ export default function Mensalidades() {
     } catch (error) {
       console.error('Erro ao marcar mensalidade como paga:', error);
       alert('Erro ao marcar mensalidade como paga: ' + (error instanceof Error ? error.message : String(error)));
+    } finally {
+      setLoadingAction(false);
+    }
+  };
+
+  const handleEmitNfseForParcela = async (row: any) => {
+    if (!supabaseReady || !row?.mensalidadeId || !row?.clienteId) return;
+    try {
+      setLoadingAction(true);
+      fecharMenu();
+      const mensalidade = mensalidades.find((m) => m.id === row.mensalidadeId);
+      const clienteFull =
+        clientes.find((c) => c.id === row.clienteId) ||
+        (await clientesService.getById(row.clienteId));
+      if (!mensalidade || !clienteFull) {
+        toast.error('Não foi possível carregar parcela/cliente para emitir NFS-e');
+        return;
+      }
+      const result = await emitNfseForMensalidade({
+        cliente: clienteFull,
+        mensalidade,
+        origem: 'manual',
+        waitAndEmail: true,
+      });
+      if (result.skipped) {
+        toast(result.reason || 'NFS-e já existente para esta parcela');
+      } else if (result.emailStatus === 'failed') {
+        toast.error('NFS-e emitida, mas o e-mail falhou');
+      } else if (result.emailStatus === 'skipped') {
+        toast.success('NFS-e emitida. Cliente sem e-mail cadastrado');
+      } else if (result.status === 'authorized') {
+        toast.success('NFS-e emitida e e-mail processado');
+      } else {
+        toast.success('NFS-e enfileirada. Status ainda em processamento');
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Erro ao emitir NFS-e';
+      toast.error(message);
     } finally {
       setLoadingAction(false);
     }
@@ -2163,6 +2256,17 @@ export default function Mensalidades() {
                                       >
                                         Editar Parcela
                                       </button>
+
+                                      {cliente.exigeNotaFiscal && supabaseReady ? (
+                                        <button
+                                          type="button"
+                                          className="block w-full text-left px-4 py-2 text-sm text-teal-700 dark:text-teal-400 hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                          onClick={() => void handleEmitNfseForParcela(cliente)}
+                                          disabled={loadingAction}
+                                        >
+                                          Emitir NFS-e
+                                        </button>
+                                      ) : null}
 
                                       <button
                                         className="block w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"

@@ -18,10 +18,15 @@ import { isPanelAdminEmail } from '../constants/admin';
 import { fisqalService } from '../services/fisqalService';
 import { fiscalSettingsService } from '../services/fiscalSettingsService';
 import { nfseService } from '../services/nfseService';
+import {
+  emitNfseForMensalidade,
+  sendNfseEmailIfNeeded,
+} from '../services/nfseEmissionFlow';
 import { NfseEmission } from '../types/fisqal';
 import {
   buildEmitNfsePayload,
   getDefaultCompetencia,
+  NFSE_DISCRIMINACAO_PADRAO,
   nfseStatusClass,
   nfseStatusLabel,
   parseValorServico,
@@ -804,29 +809,32 @@ export default function ClienteDetalhes() {
           timeline.status,
           timeline.chaveAcesso
         );
-        setNfseEmissions((prev) =>
-          prev.map((item) =>
-            item.id === emission.id
-              ? {
-                  ...item,
-                  status: timeline.status,
-                  chaveAcesso: timeline.chaveAcesso ?? item.chaveAcesso,
-                }
-              : item
-          )
-        );
+        let nextEmission: NfseEmission = {
+          ...emission,
+          status: timeline.status,
+          chaveAcesso: timeline.chaveAcesso ?? emission.chaveAcesso,
+        };
         if (timeline.status === 'authorized') {
+          nextEmission = await sendNfseEmailIfNeeded(
+            nextEmission,
+            cliente?.email
+          );
           toast.success('NFS-e autorizada');
         } else if (timeline.status === 'rejected') {
           toast.error('NFS-e rejeitada');
         }
+        setNfseEmissions((prev) =>
+          prev.map((item) =>
+            item.id === emission.id ? nextEmission : item
+          )
+        );
       } catch (error) {
         const message =
           error instanceof Error ? error.message : 'Erro ao consultar status';
         toast.error(message);
       }
     },
-    [supabaseReady]
+    [cliente?.email, supabaseReady]
   );
 
   const openEmitNfseModal = useCallback(async () => {
@@ -837,7 +845,7 @@ export default function ClienteDetalhes() {
         dataCompetencia: getDefaultCompetencia(),
         valorServico: String(parseValorServico(cliente.valor) || ''),
         codigoServico: settings.defaultCodigoServico,
-        discriminacao: cliente.servico?.trim() || 'Serviços prestados',
+        discriminacao: NFSE_DISCRIMINACAO_PADRAO,
       });
       setShowEmitNfseModal(true);
     } catch (error) {
@@ -846,6 +854,38 @@ export default function ClienteDetalhes() {
       toast.error(message);
     }
   }, [cliente]);
+
+  const handleEmitNfseForParcela = async (mensalidade: Mensalidade) => {
+    if (!cliente?.id || !supabaseReady) return;
+    try {
+      setLoadingMensalidade(true);
+      fecharMenu();
+      const result = await emitNfseForMensalidade({
+        cliente,
+        mensalidade,
+        origem: 'manual',
+        waitAndEmail: true,
+      });
+      if (result.skipped) {
+        toast(result.reason || 'NFS-e já existente para esta parcela');
+      } else if (result.emailStatus === 'failed') {
+        toast.error('NFS-e emitida, mas o e-mail falhou');
+      } else if (result.emailStatus === 'skipped') {
+        toast.success('NFS-e emitida. Cliente sem e-mail cadastrado');
+      } else if (result.status === 'authorized') {
+        toast.success('NFS-e emitida e e-mail processado');
+      } else {
+        toast.success('NFS-e enfileirada. Status ainda em processamento');
+      }
+      await loadNfseEmissions();
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Erro ao emitir NFS-e';
+      toast.error(message);
+    } finally {
+      setLoadingMensalidade(false);
+    }
+  };
 
   const handleEmitNfse = async () => {
     if (!cliente?.id || !supabaseReady) return;
@@ -856,7 +896,9 @@ export default function ClienteDetalhes() {
         toast.error('Configure os dados fiscais em Configurações');
         return;
       }
-      const certificates = await fisqalService.listCertificates();
+      const certificates = await fisqalService.listCertificates(
+        settings.companyId.trim()
+      );
       const hasActiveCert = certificates.some((c) => c.status === 'active');
       if (!hasActiveCert) {
         toast.error('Cadastre um certificado digital ativo em Configurações');
@@ -888,15 +930,17 @@ export default function ClienteDetalhes() {
         numeroDps: reserved.numeroDps,
         serieDps: reserved.serieDps,
         idDps: reserved.idDps,
-        companyId: '',
+        companyId: settings.companyId.trim(),
       });
       const idempotencyKey =
         typeof crypto !== 'undefined' && 'randomUUID' in crypto
           ? crypto.randomUUID()
           : `${Date.now()}-${reserved.numeroDps}`;
       const result = await fisqalService.emitNfse(payload, idempotencyKey);
-      await nfseService.create({
+      const emissionId = await nfseService.create({
         clienteId: cliente.id,
+        origem: 'manual',
+        emailStatus: 'pending',
         dpsId: result.dpsId,
         status: result.status,
         numeroDps: reserved.numeroDps,
@@ -908,6 +952,27 @@ export default function ClienteDetalhes() {
       toast.success('NFS-e enfileirada para emissão');
       setShowEmitNfseModal(false);
       await loadNfseEmissions();
+      if (result.status === 'authorized') {
+        await sendNfseEmailIfNeeded(
+          {
+            id: emissionId,
+            clienteId: cliente.id,
+            origem: 'manual',
+            emailStatus: 'pending',
+            dpsId: result.dpsId,
+            status: result.status,
+            numeroDps: reserved.numeroDps,
+            serieDps: reserved.serieDps,
+            dataCompetencia: formNfse.dataCompetencia,
+            valorServico,
+            discriminacao: formNfse.discriminacao.trim(),
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+          cliente.email
+        );
+        await loadNfseEmissions();
+      }
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Erro ao emitir NFS-e';
@@ -2268,6 +2333,34 @@ export default function ClienteDetalhes() {
       setLoadingMensalidade(true);
       const formaPagamentoPlano = mensalidade.formaPagamento || 'pix';
       await mensalidadesService.marcarComoPago(mensalidade.id, new Date(), formaPagamentoPlano as 'pix' | 'boleto');
+      if (cliente?.exigeNotaFiscal === true && supabaseReady && cliente) {
+        try {
+          const nfResult = await emitNfseForMensalidade({
+            cliente,
+            mensalidade,
+            origem: 'auto_pago',
+            waitAndEmail: true,
+          });
+          if (nfResult.skipped) {
+            if (nfResult.reason?.includes('Já existe')) {
+              toast('Parcela paga. NFS-e já existia para esta parcela.');
+            }
+          } else if (nfResult.emailStatus === 'failed') {
+            toast.error('Parcela paga. NFS-e emitida, mas o e-mail falhou.');
+          } else if (nfResult.status === 'authorized') {
+            toast.success('Parcela paga. NFS-e emitida e e-mail processado.');
+          } else {
+            toast.success('Parcela paga. NFS-e enfileirada.');
+          }
+          await loadNfseEmissions();
+        } catch (nfError) {
+          const message =
+            nfError instanceof Error
+              ? nfError.message
+              : 'Erro ao emitir NFS-e automática';
+          toast.error(`Parcela paga, mas a NFS-e falhou: ${message}`);
+        }
+      }
       await loadMensalidades();
       if (ehUltimaParcelaAberta) {
         setMensalidadeParaGerarParcelas(mensalidade);
@@ -2776,8 +2869,25 @@ export default function ClienteDetalhes() {
       setLoadingMensalidade(true);
       for (const m of selecionadas) {
         await mensalidadesService.marcarComoPago(m.id, new Date(), (m.formaPagamento || 'pix') as 'pix' | 'boleto');
+        if (cliente?.exigeNotaFiscal === true && supabaseReady && cliente) {
+          try {
+            await emitNfseForMensalidade({
+              cliente,
+              mensalidade: m,
+              origem: 'auto_pago',
+              waitAndEmail: true,
+            });
+          } catch (nfError) {
+            const message =
+              nfError instanceof Error
+                ? nfError.message
+                : 'Erro ao emitir NFS-e automática';
+            toast.error(`Parcela paga, mas a NFS-e falhou: ${message}`);
+          }
+        }
       }
       await loadMensalidades();
+      await loadNfseEmissions();
       setSelectedParcelasIds(new Set());
     } catch (error) {
       console.error('Erro ao marcar mensalidades como pagas:', error);
@@ -2785,7 +2895,14 @@ export default function ClienteDetalhes() {
     } finally {
       setLoadingMensalidade(false);
     }
-  }, [selectedParcelasIds, mensalidades, loadMensalidades]);
+  }, [
+    selectedParcelasIds,
+    mensalidades,
+    loadMensalidades,
+    loadNfseEmissions,
+    cliente,
+    supabaseReady,
+  ]);
 
   const marcarSelecionadasComoNaoPago = useCallback(async () => {
     const ids = Array.from(selectedParcelasIds);
@@ -4229,6 +4346,17 @@ export default function ClienteDetalhes() {
                                               : 'Marcar: exige NF'}
                                           </button>
 
+                                          {cliente?.exigeNotaFiscal && supabaseReady ? (
+                                            <button
+                                              type="button"
+                                              className="block w-full text-left px-4 py-2 text-sm text-teal-700 dark:text-teal-400 hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                              onClick={() => void handleEmitNfseForParcela(mensalidade)}
+                                              disabled={loadingMensalidade}
+                                            >
+                                              Emitir NFS-e
+                                            </button>
+                                          ) : null}
+
                                           <button
                                             className="block w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
                                             onClick={() => abrirModalExcluir(mensalidade)}
@@ -4862,6 +4990,9 @@ export default function ClienteDetalhes() {
                               Status
                             </th>
                             <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                              E-mail
+                            </th>
+                            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                               Chave
                             </th>
                             <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
@@ -4884,6 +5015,17 @@ export default function ClienteDetalhes() {
                                 >
                                   {nfseStatusLabel(emission.status)}
                                 </span>
+                              </td>
+                              <td className="px-4 py-3 text-xs text-gray-600 dark:text-gray-300">
+                                {emission.emailStatus === 'sent'
+                                  ? 'Enviado'
+                                  : emission.emailStatus === 'failed'
+                                    ? 'Falhou'
+                                    : emission.emailStatus === 'skipped'
+                                      ? 'Sem e-mail'
+                                      : emission.emailStatus === 'pending'
+                                        ? 'Pendente'
+                                        : '—'}
                               </td>
                               <td className="px-4 py-3 text-xs text-gray-600 dark:text-gray-300 max-w-[180px] truncate">
                                 {emission.chaveAcesso ?? '—'}
@@ -4918,6 +5060,40 @@ export default function ClienteDetalhes() {
                                       >
                                         XML
                                       </button>
+                                      {(emission.emailStatus === 'failed' ||
+                                        emission.emailStatus === 'pending' ||
+                                        !emission.emailStatus) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            void (async () => {
+                                              const updated = await sendNfseEmailIfNeeded(
+                                                {
+                                                  ...emission,
+                                                  emailStatus: 'pending',
+                                                },
+                                                cliente?.email
+                                              );
+                                              setNfseEmissions((prev) =>
+                                                prev.map((item) =>
+                                                  item.id === emission.id
+                                                    ? updated
+                                                    : item
+                                                )
+                                              );
+                                              if (updated.emailStatus === 'sent') {
+                                                toast.success('E-mail reenviado');
+                                              } else {
+                                                toast.error('Falha ao enviar e-mail');
+                                              }
+                                            })();
+                                          }}
+                                          disabled={nfseActionId === emission.dpsId}
+                                          className="text-teal-700 dark:text-teal-400 hover:underline disabled:opacity-50"
+                                        >
+                                          Reenviar e-mail
+                                        </button>
+                                      )}
                                       <button
                                         type="button"
                                         onClick={() => openCancelNfseModal(emission)}

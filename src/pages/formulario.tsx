@@ -40,9 +40,15 @@ function maskPhone(value: string): string {
 
 function registrationError(error: unknown): string {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
-  if (code === 'auth/email-already-in-use') return 'Este CPF já possui uma conta. Use Entrar para acessar.';
+  if (code === 'auth/email-already-in-use' || code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+    return 'Este CPF já possui uma conta. Use Entrar com a senha cadastrada.';
+  }
   if (code === 'auth/weak-password') return 'Escolha uma senha com pelo menos 6 caracteres.';
-  if (code === 'storage/unauthorized') return 'Não foi possível enviar o currículo. Tente novamente mais tarde.';
+  if (code === 'auth/network-request-failed') return 'Falha de conexão. Verifique a internet e tente novamente.';
+  if (code === 'auth/too-many-requests') return 'Muitas tentativas. Aguarde alguns minutos e tente de novo.';
+  if (code === 'storage/unauthorized' || code === 'storage/canceled') {
+    return 'Não foi possível enviar o currículo. Tente sem o arquivo ou use PDF/DOCX menor.';
+  }
   if (code === 'permission-denied') return 'Não foi possível salvar o cadastro. Tente novamente mais tarde.';
   return 'Não foi possível concluir o cadastro. Tente novamente.';
 }

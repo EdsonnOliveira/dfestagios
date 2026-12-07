@@ -43,6 +43,7 @@ export interface NfseServicoDto {
   codigoServico: string;
   municipioIncidencia: string;
   discriminacao: string;
+  codigoNbs?: string;
 }
 
 export interface NfseValoresDto {
@@ -59,6 +60,8 @@ export interface CreateNfseDpsDto {
   inscricaoFederalPrestador: string;
   inscricaoMunicipalPrestador?: string;
   dataCompetencia: string;
+  opSimpNac?: string;
+  regApTribSN?: string;
   tomador: NfseTomadorDto;
   servico: NfseServicoDto;
   valores: NfseValoresDto;
@@ -110,12 +113,20 @@ export interface CancelNfseResponse {
   status: string;
 }
 
+export type NfseOrigem = 'auto_pago' | 'manual';
+
+export type NfseEmailStatus = 'pending' | 'sent' | 'failed' | 'skipped';
+
 export interface FiscalSettings {
   id: string;
+  companyId: string;
   cnpjPrestador: string;
   codigoMunicipioEmissor: string;
   inscricaoMunicipalPrestador?: string;
   defaultCodigoServico: string;
+  defaultCodigoNbs: string;
+  opSimpNac: string;
+  regApTribSN: string;
   serieDps: string;
   nextNumeroDps: number;
   fiscalAmbiente: FiscalAmbiente;
@@ -125,6 +136,9 @@ export interface FiscalSettings {
 export interface NfseEmission {
   id?: string;
   clienteId: string;
+  mensalidadeId?: string;
+  origem?: NfseOrigem;
+  emailStatus?: NfseEmailStatus;
   dpsId: string;
   status: NfseStatus;
   numeroDps: string;

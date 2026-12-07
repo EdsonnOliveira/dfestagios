@@ -5,16 +5,16 @@ export type NfseServicoOption = {
 
 export const NFSE_SERVICO_OPTIONS: NfseServicoOption[] = [
   {
+    code: '080201',
+    label: '080201 — Instrução, treinamento, orientação pedagógica e educacional',
+  },
+  {
     code: '170501',
     label: '170501 — Fornecimento de mão-de-obra, inclusive temporária',
   },
   {
     code: '170101',
     label: '170101 — Assessoria ou consultoria de qualquer natureza',
-  },
-  {
-    code: '080201',
-    label: '080201 — Instrução, treinamento, orientação pedagógica e educacional',
   },
   {
     code: '010101',
@@ -34,7 +34,10 @@ export const NFSE_SERVICO_OPTIONS: NfseServicoOption[] = [
   },
 ];
 
-export const DEFAULT_NFSE_SERVICO_CODE = '170501';
+export const DEFAULT_NFSE_SERVICO_CODE = '080201';
+export const DEFAULT_NFSE_CODIGO_NBS = '122052000';
+export const DEFAULT_OP_SIMP_NAC = '3';
+export const DEFAULT_REG_AP_TRIB_SN = '1';
 
 export function getNfseServicoOptions(
   currentCode?: string

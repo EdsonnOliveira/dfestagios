@@ -10,7 +10,10 @@ import {
   onlyDigits,
 } from '../services/fiscalSettingsService';
 import {
+  DEFAULT_NFSE_CODIGO_NBS,
   DEFAULT_NFSE_SERVICO_CODE,
+  DEFAULT_OP_SIMP_NAC,
+  DEFAULT_REG_AP_TRIB_SN,
   getNfseServicoOptions,
 } from '../constants/nfseServicos';
 import { FiscalAmbiente, FisqalCertificate, FiscalSettings } from '../types/fisqal';
@@ -39,10 +42,14 @@ export default function Configuracoes() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [settings, setSettings] = useState<FiscalSettings | null>(null);
   const [formSettings, setFormSettings] = useState({
+    companyId: '',
     cnpjPrestador: '',
     codigoMunicipioEmissor: '',
     inscricaoMunicipalPrestador: '',
     defaultCodigoServico: DEFAULT_NFSE_SERVICO_CODE,
+    defaultCodigoNbs: DEFAULT_NFSE_CODIGO_NBS,
+    opSimpNac: DEFAULT_OP_SIMP_NAC,
+    regApTribSN: DEFAULT_REG_AP_TRIB_SN,
     serieDps: '900',
     fiscalAmbiente: 'producao' as FiscalAmbiente,
   });
@@ -60,10 +67,14 @@ export default function Configuracoes() {
     const data = await fiscalSettingsService.get();
     setSettings(data);
     setFormSettings({
+      companyId: data.companyId,
       cnpjPrestador: data.cnpjPrestador,
       codigoMunicipioEmissor: data.codigoMunicipioEmissor,
       inscricaoMunicipalPrestador: data.inscricaoMunicipalPrestador ?? '',
       defaultCodigoServico: data.defaultCodigoServico,
+      defaultCodigoNbs: data.defaultCodigoNbs,
+      opSimpNac: data.opSimpNac,
+      regApTribSN: data.regApTribSN,
       serieDps: data.serieDps,
       fiscalAmbiente: data.fiscalAmbiente,
     });
@@ -73,7 +84,12 @@ export default function Configuracoes() {
     if (!supabaseReady) return;
     try {
       setLoadingCertificates(true);
-      const list = await fisqalService.listCertificates();
+      const data = await fiscalSettingsService.get();
+      if (!data.companyId.trim()) {
+        setCertificates([]);
+        return;
+      }
+      const list = await fisqalService.listCertificates(data.companyId.trim());
       setCertificates(list);
     } catch (error) {
       const message =
@@ -87,7 +103,13 @@ export default function Configuracoes() {
   const loadServiceStatus = useCallback(async () => {
     if (!supabaseReady) return;
     try {
-      const status = await fisqalService.getServiceStatus();
+      const data = await fiscalSettingsService.get();
+      if (!data.companyId.trim()) {
+        setServiceOnline(null);
+        setServiceMessage('');
+        return;
+      }
+      const status = await fisqalService.getServiceStatus(data.companyId.trim());
       setServiceOnline(status.online);
       setServiceMessage(status.message);
     } catch {
@@ -148,7 +170,13 @@ export default function Configuracoes() {
     }
     try {
       setUploadingCert(true);
+      const data = await fiscalSettingsService.get();
+      if (!data.companyId.trim()) {
+        toast.error('Salve o Company ID Fisqal antes de enviar o certificado');
+        return;
+      }
       await fisqalService.uploadCertificate(
+        data.companyId.trim(),
         certNome.trim(),
         certPassword,
         certFile
@@ -170,7 +198,15 @@ export default function Configuracoes() {
   const handleTestCertificate = async (certificateId: string) => {
     try {
       setTestingCertId(certificateId);
-      const result = await fisqalService.testCertificate(certificateId);
+      const data = await fiscalSettingsService.get();
+      if (!data.companyId.trim()) {
+        toast.error('Salve o Company ID Fisqal antes de testar o certificado');
+        return;
+      }
+      const result = await fisqalService.testCertificate(
+        data.companyId.trim(),
+        certificateId
+      );
       if (result.valid) {
         toast.success(result.message || 'Certificado válido');
       } else {
@@ -227,6 +263,23 @@ export default function Configuracoes() {
                     )}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="md:col-span-2">
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Company ID Fisqal
+                      </label>
+                      <input
+                        type="text"
+                        value={formSettings.companyId}
+                        onChange={(e) =>
+                          setFormSettings((prev) => ({
+                            ...prev,
+                            companyId: e.target.value.trim(),
+                          }))
+                        }
+                        placeholder="ID da empresa na Fisqal"
+                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-slate-700 text-gray-900 dark:text-gray-100"
+                      />
+                    </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                         CNPJ prestador
@@ -299,6 +352,61 @@ export default function Configuracoes() {
                             </option>
                           )
                         )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Código NBS
+                      </label>
+                      <input
+                        type="text"
+                        value={formSettings.defaultCodigoNbs}
+                        onChange={(e) =>
+                          setFormSettings((prev) => ({
+                            ...prev,
+                            defaultCodigoNbs: onlyDigits(e.target.value).slice(0, 9),
+                          }))
+                        }
+                        placeholder="122052000"
+                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-slate-700 text-gray-900 dark:text-gray-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Simples Nacional
+                      </label>
+                      <select
+                        value={formSettings.opSimpNac}
+                        onChange={(e) =>
+                          setFormSettings((prev) => ({
+                            ...prev,
+                            opSimpNac: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-slate-700 text-gray-900 dark:text-gray-100"
+                      >
+                        <option value="1">1 — Não optante</option>
+                        <option value="2">2 — MEI</option>
+                        <option value="3">3 — ME/EPP optante</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                        Regime apuração SN
+                      </label>
+                      <select
+                        value={formSettings.regApTribSN}
+                        onChange={(e) =>
+                          setFormSettings((prev) => ({
+                            ...prev,
+                            regApTribSN: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-slate-700 text-gray-900 dark:text-gray-100"
+                      >
+                        <option value="1">1 — Federais e municipal pelo SN</option>
+                        <option value="2">2 — Federais pelo SN / ISSQN fora</option>
+                        <option value="3">3 — Federais e municipal fora do SN</option>
                       </select>
                     </div>
                     <div>

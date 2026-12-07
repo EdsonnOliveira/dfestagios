@@ -7,15 +7,24 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { FiscalAmbiente, FiscalSettings } from '../types/fisqal';
-import { DEFAULT_NFSE_SERVICO_CODE } from '../constants/nfseServicos';
+import {
+  DEFAULT_NFSE_CODIGO_NBS,
+  DEFAULT_NFSE_SERVICO_CODE,
+  DEFAULT_OP_SIMP_NAC,
+  DEFAULT_REG_AP_TRIB_SN,
+} from '../constants/nfseServicos';
 
 const SETTINGS_DOC_ID = 'df-estagios';
 
 const DEFAULT_SETTINGS: Omit<FiscalSettings, 'id' | 'updatedAt'> = {
+  companyId: '',
   cnpjPrestador: '',
   codigoMunicipioEmissor: '',
   inscricaoMunicipalPrestador: '',
   defaultCodigoServico: DEFAULT_NFSE_SERVICO_CODE,
+  defaultCodigoNbs: DEFAULT_NFSE_CODIGO_NBS,
+  opSimpNac: DEFAULT_OP_SIMP_NAC,
+  regApTribSN: DEFAULT_REG_AP_TRIB_SN,
   serieDps: '900',
   nextNumeroDps: 1,
   fiscalAmbiente: 'producao',
@@ -34,6 +43,7 @@ function mapDoc(data: Record<string, unknown>): FiscalSettings {
   }
   return {
     id: SETTINGS_DOC_ID,
+    companyId: String(data.companyId ?? ''),
     cnpjPrestador: String(data.cnpjPrestador ?? ''),
     codigoMunicipioEmissor: String(data.codigoMunicipioEmissor ?? ''),
     inscricaoMunicipalPrestador: data.inscricaoMunicipalPrestador
@@ -42,6 +52,11 @@ function mapDoc(data: Record<string, unknown>): FiscalSettings {
     defaultCodigoServico: String(
       data.defaultCodigoServico ?? DEFAULT_SETTINGS.defaultCodigoServico
     ),
+    defaultCodigoNbs: onlyDigits(
+      String(data.defaultCodigoNbs ?? DEFAULT_SETTINGS.defaultCodigoNbs)
+    ).slice(0, 9) || DEFAULT_SETTINGS.defaultCodigoNbs,
+    opSimpNac: String(data.opSimpNac ?? DEFAULT_SETTINGS.opSimpNac),
+    regApTribSN: String(data.regApTribSN ?? DEFAULT_SETTINGS.regApTribSN),
     serieDps: String(data.serieDps ?? DEFAULT_SETTINGS.serieDps),
     nextNumeroDps: Number(data.nextNumeroDps ?? DEFAULT_SETTINGS.nextNumeroDps),
     fiscalAmbiente: (data.fiscalAmbiente as FiscalAmbiente) ?? 'producao',
@@ -90,10 +105,14 @@ export const fiscalSettingsService = {
     await setDoc(
       ref,
       {
+        companyId: data.companyId.trim(),
         cnpjPrestador: onlyDigits(data.cnpjPrestador),
         codigoMunicipioEmissor: onlyDigits(data.codigoMunicipioEmissor),
         inscricaoMunicipalPrestador: data.inscricaoMunicipalPrestador?.trim() || null,
         defaultCodigoServico: data.defaultCodigoServico.trim(),
+        defaultCodigoNbs: onlyDigits(data.defaultCodigoNbs).slice(0, 9),
+        opSimpNac: data.opSimpNac.trim(),
+        regApTribSN: data.regApTribSN.trim(),
         serieDps: data.serieDps.trim(),
         nextNumeroDps: data.nextNumeroDps ?? current.nextNumeroDps,
         fiscalAmbiente: data.fiscalAmbiente,
@@ -132,11 +151,15 @@ export const fiscalSettingsService = {
       transaction.set(
         ref,
         {
+          companyId: data.companyId || DEFAULT_SETTINGS.companyId,
           cnpjPrestador: data.cnpjPrestador || DEFAULT_SETTINGS.cnpjPrestador,
           codigoMunicipioEmissor:
             data.codigoMunicipioEmissor ||
             DEFAULT_SETTINGS.codigoMunicipioEmissor,
           defaultCodigoServico: data.defaultCodigoServico,
+          defaultCodigoNbs: data.defaultCodigoNbs,
+          opSimpNac: data.opSimpNac,
+          regApTribSN: data.regApTribSN,
           serieDps: data.serieDps,
           nextNumeroDps: numero + 1,
           fiscalAmbiente: data.fiscalAmbiente,
@@ -157,9 +180,13 @@ export const fiscalSettingsService = {
 
   isComplete(settings: FiscalSettings): boolean {
     return (
+      settings.companyId.trim().length > 0 &&
       onlyDigits(settings.cnpjPrestador).length === 14 &&
       onlyDigits(settings.codigoMunicipioEmissor).length === 7 &&
       settings.defaultCodigoServico.trim().length > 0 &&
+      onlyDigits(settings.defaultCodigoNbs).length === 9 &&
+      settings.opSimpNac.trim().length > 0 &&
+      settings.regApTribSN.trim().length > 0 &&
       settings.serieDps.trim().length > 0
     );
   },

@@ -1,4 +1,5 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
+import { resolveSecret } from '../_shared/secrets.ts';
 
 const FISQAL_BASE = 'https://api.fisqal.com.br';
 const PANEL_ADMIN_EMAIL = 'contato.estagiosdf@gmail.com';
@@ -6,7 +7,7 @@ const PANEL_ADMIN_EMAIL = 'contato.estagiosdf@gmail.com';
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
-    'authorization, x-client-info, apikey, content-type, idempotency-key, x-correlation-id',
+    'authorization, x-client-info, apikey, content-type, idempotency-key, x-correlation-id, x-company-id',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
 };
 
@@ -50,16 +51,28 @@ function buildFisqalUrl(path: string, search: string): string {
   return `${FISQAL_BASE}${normalized}${search}`;
 }
 
+function resolveCompanyId(
+  req: Request,
+  url: URL,
+  bodyCompanyId?: string
+): string | null {
+  const fromHeader = req.headers.get('X-Company-Id')?.trim();
+  if (fromHeader) return fromHeader;
+  const fromQuery = url.searchParams.get('companyId')?.trim();
+  if (fromQuery) return fromQuery;
+  if (bodyCompanyId?.trim()) return bodyCompanyId.trim();
+  return null;
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
 
-  const fisqalApiKey = Deno.env.get('FISQAL_API_KEY');
-  const companyId = Deno.env.get('FISQAL_COMPANY_ID');
-  const firebaseApiKey = Deno.env.get('FIREBASE_WEB_API_KEY');
+  const fisqalApiKey = await resolveSecret('FISQAL_API_KEY');
+  const firebaseApiKey = await resolveSecret('FIREBASE_WEB_API_KEY');
 
-  if (!fisqalApiKey || !companyId || !firebaseApiKey) {
+  if (!fisqalApiKey || !firebaseApiKey) {
     return jsonResponse({ error: 'Server configuration incomplete' }, 500);
   }
 
@@ -83,6 +96,10 @@ serve(async (req) => {
 
   try {
     if (routePath === '/certificates' && req.method === 'GET') {
+      const companyId = resolveCompanyId(req, url);
+      if (!companyId) {
+        return jsonResponse({ error: 'companyId is required' }, 400);
+      }
       const target = buildFisqalUrl(
         `/v1/companies/${companyId}/certificates`,
         url.search
@@ -99,6 +116,10 @@ serve(async (req) => {
     }
 
     if (routePath === '/certificates' && req.method === 'POST') {
+      const companyId = resolveCompanyId(req, url);
+      if (!companyId) {
+        return jsonResponse({ error: 'companyId is required' }, 400);
+      }
       const formData = await req.formData();
       const forward = new FormData();
       const nome = formData.get('nome');
@@ -126,6 +147,10 @@ serve(async (req) => {
 
     const certTestMatch = routePath.match(/^\/certificates\/([^/]+)\/test$/);
     if (certTestMatch && req.method === 'POST') {
+      const companyId = resolveCompanyId(req, url);
+      if (!companyId) {
+        return jsonResponse({ error: 'companyId is required' }, 400);
+      }
       const certificateId = certTestMatch[1];
       const target = `${FISQAL_BASE}/v1/companies/${companyId}/certificates/${certificateId}/test`;
       const res = await fetch(target, { method: 'POST', headers: fisqalHeaders });
@@ -140,6 +165,10 @@ serve(async (req) => {
     }
 
     if (routePath === '/nfse/status/service' && req.method === 'GET') {
+      const companyId = resolveCompanyId(req, url);
+      if (!companyId) {
+        return jsonResponse({ error: 'companyId is required' }, 400);
+      }
       const params = new URLSearchParams(url.search);
       if (!params.has('companyId')) {
         params.set('companyId', companyId);
@@ -180,6 +209,10 @@ serve(async (req) => {
     }
 
     if (routePath === '/nfse' && req.method === 'GET') {
+      const companyId = resolveCompanyId(req, url);
+      if (!companyId) {
+        return jsonResponse({ error: 'companyId is required' }, 400);
+      }
       const params = new URLSearchParams(url.search);
       if (!params.has('companyId')) {
         params.set('companyId', companyId);
@@ -208,13 +241,26 @@ serve(async (req) => {
       if (correlationId) headers['X-Correlation-Id'] = correlationId;
 
       let bodyPayload = payload;
+      let bodyCompanyId: string | undefined;
       if (payload) {
         try {
           const parsed = JSON.parse(payload) as Record<string, unknown>;
-          if (!parsed.companyId) parsed.companyId = companyId;
+          if (typeof parsed.companyId === 'string') {
+            bodyCompanyId = parsed.companyId;
+          }
+          const companyId = resolveCompanyId(req, url, bodyCompanyId);
+          if (!companyId) {
+            return jsonResponse({ error: 'companyId is required' }, 400);
+          }
+          parsed.companyId = companyId;
           bodyPayload = JSON.stringify(parsed);
         } catch {
-          void 0;
+          return jsonResponse({ error: 'Invalid JSON body' }, 400);
+        }
+      } else {
+        const companyId = resolveCompanyId(req, url);
+        if (!companyId) {
+          return jsonResponse({ error: 'companyId is required' }, 400);
         }
       }
 
