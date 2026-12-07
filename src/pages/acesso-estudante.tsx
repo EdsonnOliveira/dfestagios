@@ -78,7 +78,7 @@ export default function AcessoEstudante() {
               <label className={styles.wide}>CPF<div className={styles.input}><PublicIcon name="id" size={21} /><input required inputMode="numeric" autoComplete="username" value={cpf} onChange={(e) => setCpf(e.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="000.000.000-00" /></div></label>
               <label className={styles.wide}>Senha<div className={styles.input}><PublicIcon name="lock" size={21} /><input required type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Digite sua senha" /><button type="button" onClick={() => setShowPassword((value) => !value)} className={styles.showPassword}>{showPassword ? 'Ocultar' : 'Mostrar'}</button></div></label>
             </div>
-            <div className={styles.loginOptions}><label><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Lembrar de mim</label><a href="https://wa.me/5561998109169?text=Ol%C3%A1%2C%20preciso%20de%20ajuda%20para%20recuperar%20meu%20acesso%20ao%20site." target="_blank" rel="noopener noreferrer">Esqueci minha senha</a></div>
+            <div className={styles.loginOptions}><label><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Lembrar de mim</label><Link href="/recuperar-senha">Esqueci minha senha</Link></div>
             <div className={styles.formActions}><button type="submit" className={styles.submit} disabled={loading}>{loading ? 'Entrando...' : 'Entrar na minha conta'}<PublicIcon name="arrowRight" size={21} /></button></div>
           </form>
           <div className={styles.loginDivider}><span>ou</span></div>
