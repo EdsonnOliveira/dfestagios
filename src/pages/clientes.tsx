@@ -152,6 +152,7 @@ export default function Clientes() {
   const [filtroEstagiario, setFiltroEstagiario] = useState('');
   const [filtroFilial, setFiltroFilial] = useState('');
   const [filtroReposicao, setFiltroReposicao] = useState('');
+  const [filtroFichaRescisao, setFiltroFichaRescisao] = useState('');
   const [filtroMensalidade, setFiltroMensalidade] = useState('');
   const [filtroDivergenciaQuadro, setFiltroDivergenciaQuadro] = useState('');
   const [filtroCnpj, setFiltroCnpj] = useState('');
@@ -758,6 +759,11 @@ export default function Clientes() {
             : 'Sem reposição pendente';
         filtrosAplicados.push(`Reposição: "${reposicaoText}"`);
       }
+      if (filtroFichaRescisao) {
+        const fichaText =
+          filtroFichaRescisao === 'pendente' ? 'Pendente' : 'Concluída';
+        filtrosAplicados.push(`Ficha de rescisão: "${fichaText}"`);
+      }
       if (filtroMensalidade) {
         const mensalidadeText =
           filtroMensalidade === 'com-mensalidade' ? 'Com mensalidade' : 'Sem mensalidade';
@@ -1006,6 +1012,13 @@ export default function Clientes() {
         filtroReposicao === '' ||
         (filtroReposicao === 'com-reposicao-pendente' && reposicoesPendentesCount > 0) ||
         (filtroReposicao === 'sem-reposicao-pendente' && reposicoesPendentesCount === 0);
+      const fichasRescisao = cliente.fichasRescisao ?? [];
+      const temFichaPendente = fichasRescisao.some((ficha) => ficha.status === 'pendente');
+      const temFichaConcluida = fichasRescisao.some((ficha) => ficha.status === 'concluida');
+      const matchFichaRescisao =
+        filtroFichaRescisao === '' ||
+        (filtroFichaRescisao === 'pendente' && temFichaPendente) ||
+        (filtroFichaRescisao === 'concluida' && temFichaConcluida);
       const temMensalidade = clienteTemMensalidade(cliente);
       const matchMensalidade =
         filtroMensalidade === '' ||
@@ -1027,6 +1040,7 @@ export default function Clientes() {
         matchEstagiario &&
         matchFilial &&
         matchReposicao &&
+        matchFichaRescisao &&
         matchMensalidade &&
         matchDivergencia
       );
@@ -1570,6 +1584,21 @@ export default function Clientes() {
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Ficha de rescisão
+                </label>
+                <select
+                  value={filtroFichaRescisao}
+                  onChange={(e) => setFiltroFichaRescisao(e.target.value)}
+                  className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-[#004085] dark:focus:ring-blue-400 focus:border-transparent bg-white dark:bg-slate-700 text-gray-900 dark:text-gray-100"
+                >
+                  <option value="">Todos</option>
+                  <option value="pendente">Pendente</option>
+                  <option value="concluida">Concluída</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                   Tem Mensalidade
                 </label>
                 <select
@@ -1727,6 +1756,11 @@ export default function Clientes() {
                           >
                             {cliente.nomeFantasia}
                           </div>
+                          {(cliente.fichasRescisao ?? []).some((ficha) => ficha.status === 'pendente') && (
+                            <span className="inline-flex mt-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200">
+                              Ficha pendente
+                            </span>
+                          )}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap group-hover:bg-gray-50 dark:group-hover:bg-slate-700">
                           {cliente.telefone ? (

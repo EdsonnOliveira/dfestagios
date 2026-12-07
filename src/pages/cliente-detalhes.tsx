@@ -91,6 +91,40 @@ function contractPreviewIframeSrc(drivePath: string, signedUrl: string): string 
   return signedUrl;
 }
 
+function formatDataEntradaFicha(value: string | undefined): string {
+  const trimmed = value?.trim() ?? '';
+  if (!trimmed) return '';
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) return trimmed;
+  const parts = trimmed.split('-');
+  if (parts.length >= 3) {
+    const [year, month, day] = parts;
+    if (year && month && day) {
+      return `${day.slice(0, 2).padStart(2, '0')}/${month.padStart(2, '0')}/${year}`;
+    }
+  }
+  return trimmed;
+}
+
+function buildFichaRescisaoClipboard(nome: string, cpf: string, dataEntrada: string): string {
+  return `📌 Para darmos andamento à rescisão, precisamos das seguintes informações:
+
+Nome do estagiário: ${nome}
+CPF: ${cpf}
+Data de entrada: ${dataEntrada}
+
+Data de saída:
+
+*Forma de pagamento da bolsa*
+ (     )  Recebe sempre no 5º dia útil 
+ (     ) Recebe sempre no mesmo dia que iniciou 
+
+Data do último pagamento:
+
+Descontos (caso haja):
+
+Esses dados são necessários para calcular corretamente o valor da rescisão.`;
+}
+
 function formatCpfDisplay(value: string | undefined): string {
   if (!value?.trim()) return '-';
   const n = value.replace(/\D/g, '').slice(0, 11);
@@ -173,6 +207,7 @@ export default function ClienteDetalhes() {
   const [buscaEstagiarioVinculado, setBuscaEstagiarioVinculado] = useState('');
   const [loadingVincular, setLoadingVincular] = useState(false);
   const [showDesvincularModal, setShowDesvincularModal] = useState(false);
+  const [desvincularModo, setDesvincularModo] = useState<'manual' | 'rescisao'>('manual');
   const [estagiarioParaDesvincular, setEstagiarioParaDesvincular] =
     useState<EstagiarioWithCompanyEntry | null>(null);
   const [showCancelReposicaoModal, setShowCancelReposicaoModal] = useState(false);
@@ -1768,7 +1803,49 @@ export default function ClienteDetalhes() {
     }
   };
 
+  const handleCopiarFichaRescisao = async (estagiario: EstagiarioWithCompanyEntry) => {
+    if (!cliente?.id || !estagiario.id) return;
+    const cpf = formatCpfDisplay(estagiario.cpf);
+    const cpfTexto = cpf === '-' ? '' : cpf;
+    const dataEntrada = formatDataEntradaFicha(estagiario.estagioDataInicio);
+    const texto = buildFichaRescisaoClipboard(estagiario.nome, cpfTexto, dataEntrada);
+    try {
+      await navigator.clipboard.writeText(texto);
+    } catch (error) {
+      console.error(error);
+      toast.error('Não foi possível copiar a ficha.');
+      return;
+    }
+    try {
+      const saved = await clientesService.registrarFichaRescisaoCopiada(cliente.id, {
+        estagiarioId: estagiario.id,
+        estagiarioNome: estagiario.nome,
+        ...(cpfTexto ? { cpf: cpfTexto } : {}),
+        ...(estagiario.estagioDataInicio?.trim()
+          ? { dataInicio: estagiario.estagioDataInicio.trim() }
+          : {}),
+      });
+      setCliente((prev) => {
+        if (!prev) return prev;
+        const fichas = [...(prev.fichasRescisao ?? [])];
+        const index = fichas.findIndex((item) => item.id === saved.id);
+        if (index >= 0) {
+          fichas[index] = saved;
+        } else {
+          fichas.push(saved);
+        }
+        return { ...prev, fichasRescisao: fichas };
+      });
+      toast.success('Ficha copiada. Status: Pendente.');
+      fecharMenu();
+    } catch (error) {
+      console.error(error);
+      toast.error('Ficha copiada, mas o status não foi salvo.');
+    }
+  };
+
   const handleOpenDesvincularModal = (estagiario: EstagiarioWithCompanyEntry) => {
+    setDesvincularModo('manual');
     setEstagiarioParaDesvincular(estagiario);
     setShowDesvincularModal(true);
     fecharMenu();
@@ -1777,14 +1854,19 @@ export default function ClienteDetalhes() {
   const handleCloseDesvincularModal = () => {
     setShowDesvincularModal(false);
     setEstagiarioParaDesvincular(null);
+    setDesvincularModo('manual');
   };
 
-  const executarDesvinculacao = async (comReposicao: boolean) => {
-    if (!estagiarioParaDesvincular?.id || !id) return;
+  const executarDesvinculacao = async (comReposicao: boolean): Promise<boolean> => {
+    if (!estagiarioParaDesvincular?.id || !id) return false;
 
     try {
       setLoadingVincular(true);
       const estagiarioId = estagiarioParaDesvincular.id;
+      const dataSaida =
+        desvincularModo === 'rescisao' && rescisaoDataSaida.trim()
+          ? rescisaoDataSaida.trim()
+          : getTodayIsoDate();
 
       await vinculacoesService.desvincularEstagiario(id as string, estagiarioId);
       await cancelContratoLinkTracking(id as string, estagiarioId);
@@ -1796,7 +1878,7 @@ export default function ClienteDetalhes() {
           const novaReposicao = await clientesService.addReposicaoPendente(id as string, {
             estagiarioId,
             estagiarioNome: estagiarioParaDesvincular.nome,
-            dataSaida: getTodayIsoDate(),
+            dataSaida,
             ...(filialId ? { filialId } : {}),
           });
           setCliente((prev) =>
@@ -1824,7 +1906,7 @@ export default function ClienteDetalhes() {
             estagiarioId,
             estagiarioNome: estagiarioParaDesvincular.nome,
             haveraReposicao: comReposicao,
-            dataSaida: getTodayIsoDate(),
+            dataSaida,
           });
         } catch (logError) {
           console.error(logError);
@@ -1838,16 +1920,18 @@ export default function ClienteDetalhes() {
         setEstagiariosFiltrados((prev) => [...prev, estagiarioDesvinculado]);
       }
       handleCloseDesvincularModal();
-      if (reposicaoRegistrada) {
+      if (reposicaoRegistrada && desvincularModo !== 'rescisao') {
         toast.success(
           comReposicao
             ? 'Estagiário desvinculado. Vaga aguardando reposição.'
             : 'Estagiário desvinculado.'
         );
       }
+      return true;
     } catch (error) {
       console.error('Erro ao desvincular estagiário:', error);
       toast.error('Erro ao desvincular estagiário. Tente novamente.');
+      return false;
     } finally {
       setLoadingVincular(false);
     }
@@ -2047,10 +2131,13 @@ export default function ClienteDetalhes() {
     setRescisaoDescontos(formatBolsaInputFromDigits(digits));
   }, []);
 
-  const handleGerarRescisao = useCallback(async () => {
+  const handleGerarRescisao = useCallback(async (options?: {
+    silent?: boolean;
+    skipLoading?: boolean;
+  }): Promise<boolean> => {
     if (!cliente || !rescisaoEstagiarioSelecionado) {
       toast.error('Selecione um estagiário ativo.');
-      return;
+      return false;
     }
     const bolsa = rescisaoEstagiarioSelecionado.estagioValorBolsa?.trim() ?? '';
     const dataInicio =
@@ -2059,11 +2146,11 @@ export default function ClienteDetalhes() {
       toast.error(
         'Complete o contrato do estagiário (bolsa e data de início) antes de gerar a rescisão.'
       );
-      return;
+      return false;
     }
     if (!rescisaoDataSaida.trim()) {
       toast.error('Informe a data de saída.');
-      return;
+      return false;
     }
     const preview = calculateRescisao({
       bolsa,
@@ -2076,10 +2163,12 @@ export default function ClienteDetalhes() {
       toast.error(
         'Datas inválidas. A data de saída deve ser igual ou posterior à data de início e ao último pagamento.'
       );
-      return;
+      return false;
     }
     try {
-      setGeneratingRescisao(true);
+      if (!options?.skipLoading) {
+        setGeneratingRescisao(true);
+      }
       const filialDoEstagiario = resolveEstagiarioFilial(
         cliente,
         rescisaoEstagiarioSelecionado
@@ -2112,7 +2201,10 @@ export default function ClienteDetalhes() {
       } catch (logError) {
         console.error(logError);
       }
-      toast.success('Rescisão gerada com sucesso.');
+      if (!options?.silent) {
+        toast.success('Rescisão gerada com sucesso.');
+      }
+      return true;
     } catch (error) {
       console.error(error);
       toast.error(
@@ -2120,8 +2212,11 @@ export default function ClienteDetalhes() {
           ? error.message
           : 'Não foi possível gerar a rescisão.'
       );
+      return false;
     } finally {
-      setGeneratingRescisao(false);
+      if (!options?.skipLoading) {
+        setGeneratingRescisao(false);
+      }
     }
   }, [
     cliente,
@@ -2131,6 +2226,71 @@ export default function ClienteDetalhes() {
     rescisaoDescontos,
     rescisaoDescontosDescricao,
   ]);
+
+  const handleAbrirConfirmacaoRescisao = () => {
+    if (!rescisaoEstagiarioSelecionado) {
+      toast.error('Selecione um estagiário ativo.');
+      return;
+    }
+    const bolsa = rescisaoEstagiarioSelecionado.estagioValorBolsa?.trim() ?? '';
+    const dataInicio = rescisaoEstagiarioSelecionado.estagioDataInicio?.trim() ?? '';
+    if (!bolsa || !dataInicio) {
+      toast.error(
+        'Complete o contrato do estagiário (bolsa e data de início) antes de gerar a rescisão.'
+      );
+      return;
+    }
+    if (!rescisaoDataSaida.trim() || !rescisaoPreview) {
+      toast.error('Informe a data de saída.');
+      return;
+    }
+    setDesvincularModo('rescisao');
+    setEstagiarioParaDesvincular(rescisaoEstagiarioSelecionado);
+    setShowDesvincularModal(true);
+  };
+
+  const confirmarGerarRescisao = async (comReposicao: boolean) => {
+    const estagiarioId = rescisaoEstagiarioSelecionado?.id;
+    const clienteId = cliente?.id;
+    setGeneratingRescisao(true);
+    try {
+      const gerou = await handleGerarRescisao({ silent: true, skipLoading: true });
+      if (!gerou) return;
+      if (clienteId && estagiarioId) {
+        try {
+          const concluida = await clientesService.concluirFichaRescisao(clienteId, estagiarioId);
+          if (concluida) {
+            const now = new Date().toISOString();
+            setCliente((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    fichasRescisao: (prev.fichasRescisao ?? []).map((item) =>
+                      item.estagiarioId === estagiarioId && item.status === 'pendente'
+                        ? { ...item, status: 'concluida' as const, concluidaEm: now }
+                        : item
+                    ),
+                  }
+                : null
+            );
+          }
+        } catch (error) {
+          console.error(error);
+        }
+      }
+      const desvinculou = await executarDesvinculacao(comReposicao);
+      if (desvinculou) {
+        setRescisaoEstagiarioId('');
+        toast.success(
+          comReposicao
+            ? 'Rescisão gerada. Vaga aguardando reposição.'
+            : 'Rescisão gerada e estagiário desvinculado.'
+        );
+      }
+    } finally {
+      setGeneratingRescisao(false);
+    }
+  };
 
   const reciboBolsaEstagiarioSelecionado = useMemo(
     () =>
@@ -3722,7 +3882,7 @@ export default function ClienteDetalhes() {
                                 onClick={(e) =>
                                   toggleMenu(internRowMenuId(estagiario.id!), e, {
                                     width: 224,
-                                    height: 176
+                                    height: 220
                                   })
                                 }
                               >
@@ -3734,7 +3894,7 @@ export default function ClienteDetalhes() {
                                         e.stopPropagation();
                                         toggleMenu(internRowMenuId(estagiario.id!), e, {
                                           width: 224,
-                                          height: 176
+                                          height: 220
                                         });
                                       }}
                                       className="menu-button p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded-full hover:bg-gray-100 dark:hover:bg-slate-700"
@@ -3779,6 +3939,13 @@ export default function ClienteDetalhes() {
                                           </button>
                                           <button
                                             type="button"
+                                            className="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-slate-700"
+                                            onClick={() => void handleCopiarFichaRescisao(estagiario)}
+                                          >
+                                            Copiar Ficha de rescisão
+                                          </button>
+                                          <button
+                                            type="button"
                                             className="block w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
                                             disabled={loadingVincular}
                                             onClick={() => handleOpenDesvincularModal(estagiario)}
@@ -3799,6 +3966,14 @@ export default function ClienteDetalhes() {
                                 </td>
                                 <td className="px-6 py-4 whitespace-nowrap">
                                   <div className="text-sm font-medium text-gray-900 dark:text-gray-100">{estagiario.nome}</div>
+                                  {(cliente?.fichasRescisao ?? []).some(
+                                    (ficha) =>
+                                      ficha.estagiarioId === estagiario.id && ficha.status === 'pendente'
+                                  ) && (
+                                    <span className="inline-flex mt-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200">
+                                      Ficha de rescisão pendente
+                                    </span>
+                                  )}
                                   {estagiario.estagioDataInicio?.trim() &&
                                     estagiario.status === 'ativo' &&
                                     hasCompletedOneYearContractTerm(
@@ -4398,6 +4573,39 @@ export default function ClienteDetalhes() {
                     Rescisão de estágio
                   </h2>
 
+                  {(cliente.fichasRescisao?.length ?? 0) > 0 && (
+                    <div className="mb-6 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+                      <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+                        Fichas copiadas
+                      </p>
+                      <ul className="space-y-2">
+                        {[...(cliente.fichasRescisao ?? [])]
+                          .sort((a, b) =>
+                            a.status === b.status ? 0 : a.status === 'pendente' ? -1 : 1
+                          )
+                          .map((ficha) => (
+                            <li
+                              key={ficha.id}
+                              className="flex items-center justify-between gap-3 text-sm"
+                            >
+                              <span className="text-gray-900 dark:text-gray-100">
+                                {ficha.estagiarioNome}
+                              </span>
+                              <span
+                                className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded-full ${
+                                  ficha.status === 'pendente'
+                                    ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200'
+                                    : 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200'
+                                }`}
+                              >
+                                {ficha.status === 'pendente' ? 'Pendente' : 'Concluída'}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {estagiariosAtivosRescisao.length === 0 ? (
                     <div className="text-center py-8">
                       <p className="text-gray-500 dark:text-gray-400">
@@ -4680,7 +4888,7 @@ export default function ClienteDetalhes() {
                           <div>
                             <button
                               type="button"
-                              onClick={() => void handleGerarRescisao()}
+                              onClick={handleAbrirConfirmacaoRescisao}
                               disabled={
                                 generatingRescisao ||
                                 !rescisaoDataSaida ||
@@ -5166,7 +5374,13 @@ export default function ClienteDetalhes() {
             </div>
           </AnimatedModal>
 
-          <AnimatedModal open={showDesvincularModal} onClose={handleCloseDesvincularModal}>
+          <AnimatedModal
+            open={showDesvincularModal}
+            onClose={() => {
+              if (loadingVincular || generatingRescisao) return;
+              handleCloseDesvincularModal();
+            }}
+          >
             <div className="bg-white dark:bg-slate-800 rounded-lg p-6 w-full max-w-md mx-4 transition-colors">
               <div className="flex justify-between items-center mb-4">
                 <h3 className="text-lg font-bold text-[#004085] dark:text-blue-400">
@@ -5174,7 +5388,10 @@ export default function ClienteDetalhes() {
                 </h3>
                 <button
                   type="button"
-                  onClick={handleCloseDesvincularModal}
+                  onClick={() => {
+                    if (loadingVincular || generatingRescisao) return;
+                    handleCloseDesvincularModal();
+                  }}
                   className="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
                 >
                   <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -5196,24 +5413,39 @@ export default function ClienteDetalhes() {
               <div className="flex flex-col gap-3">
                 <button
                   type="button"
-                  onClick={() => void executarDesvinculacao(true)}
-                  disabled={loadingVincular}
+                  onClick={() =>
+                    void (desvincularModo === 'rescisao'
+                      ? confirmarGerarRescisao(true)
+                      : executarDesvinculacao(true))
+                  }
+                  disabled={loadingVincular || generatingRescisao}
                   className="w-full px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {loadingVincular ? 'Processando...' : 'Sim, aguardar reposição'}
+                  {loadingVincular || generatingRescisao
+                    ? 'Processando...'
+                    : 'Sim, aguardar reposição'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => void executarDesvinculacao(false)}
-                  disabled={loadingVincular}
+                  onClick={() =>
+                    void (desvincularModo === 'rescisao'
+                      ? confirmarGerarRescisao(false)
+                      : executarDesvinculacao(false))
+                  }
+                  disabled={loadingVincular || generatingRescisao}
                   className="w-full px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {loadingVincular ? 'Processando...' : 'Não, apenas desvincular'}
+                  {loadingVincular || generatingRescisao
+                    ? 'Processando...'
+                    : 'Não, apenas desvincular'}
                 </button>
                 <button
                   type="button"
-                  onClick={handleCloseDesvincularModal}
-                  disabled={loadingVincular}
+                  onClick={() => {
+                    if (loadingVincular || generatingRescisao) return;
+                    handleCloseDesvincularModal();
+                  }}
+                  disabled={loadingVincular || generatingRescisao}
                   className="w-full px-4 py-2 text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Cancelar

@@ -20,7 +20,7 @@ import {
   User as FirebaseUser
 } from 'firebase/auth';
 import { db, auth } from '../lib/firebase';
-import { Estagiario, EstagiarioWithCompanyEntry, Grupo, Cliente, Entrevista, EntrevistaCandidato, ClienteContratoLink, ReposicaoPendente, VinculacaoEstagiario } from '../types/firebase';
+import { Estagiario, EstagiarioWithCompanyEntry, Grupo, Cliente, Entrevista, EntrevistaCandidato, ClienteContratoLink, FichaRescisaoCopia, ReposicaoPendente, VinculacaoEstagiario } from '../types/firebase';
 
 function parseFirestoreDate(value: unknown): Date | null {
   if (!value) return null;
@@ -385,6 +385,84 @@ export const clientesService = {
     const reposicoesPendentes = pending.filter((_, index) => index !== indexToRemove);
     await updateDoc(clienteRef, {
       reposicoesPendentes,
+      updatedAt: new Date(),
+    });
+    return true;
+  },
+
+  async registrarFichaRescisaoCopiada(
+    clienteId: string,
+    ficha: Omit<FichaRescisaoCopia, 'id' | 'status' | 'copiadoEm' | 'concluidaEm'>
+  ): Promise<FichaRescisaoCopia> {
+    const clienteRef = doc(db, 'clientes', clienteId);
+    const snap = await getDoc(clienteRef);
+    if (!snap.exists()) {
+      throw new Error('Cliente não encontrado');
+    }
+    const clienteData = snap.data() as Cliente;
+    const estagiarioId = ficha.estagiarioId?.trim();
+    const now = new Date().toISOString();
+    const fichas = [...(clienteData.fichasRescisao ?? [])];
+    const pendingIndex = fichas.findIndex(
+      (item) =>
+        item.status === 'pendente' &&
+        ((estagiarioId && item.estagiarioId === estagiarioId) ||
+          (!estagiarioId &&
+            item.estagiarioNome.trim().toLowerCase() === ficha.estagiarioNome.trim().toLowerCase()))
+    );
+    if (pendingIndex >= 0) {
+      const current = fichas[pendingIndex];
+      fichas[pendingIndex] = {
+        ...current,
+        estagiarioNome: ficha.estagiarioNome.trim(),
+        copiadoEm: now,
+        ...(ficha.cpf?.trim() ? { cpf: ficha.cpf.trim() } : {}),
+        ...(ficha.dataInicio?.trim() ? { dataInicio: ficha.dataInicio.trim() } : {}),
+      };
+      await updateDoc(clienteRef, {
+        fichasRescisao: fichas,
+        updatedAt: new Date(),
+      });
+      return fichas[pendingIndex];
+    }
+    const entry: FichaRescisaoCopia = {
+      id:
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}`,
+      estagiarioNome: ficha.estagiarioNome.trim(),
+      status: 'pendente',
+      copiadoEm: now,
+      ...(estagiarioId ? { estagiarioId } : {}),
+      ...(ficha.cpf?.trim() ? { cpf: ficha.cpf.trim() } : {}),
+      ...(ficha.dataInicio?.trim() ? { dataInicio: ficha.dataInicio.trim() } : {}),
+    };
+    await updateDoc(clienteRef, {
+      fichasRescisao: [...fichas, entry],
+      updatedAt: new Date(),
+    });
+    return entry;
+  },
+
+  async concluirFichaRescisao(clienteId: string, estagiarioId: string): Promise<boolean> {
+    const clienteRef = doc(db, 'clientes', clienteId);
+    const snap = await getDoc(clienteRef);
+    if (!snap.exists()) return false;
+    const clienteData = snap.data() as Cliente;
+    const now = new Date().toISOString();
+    let changed = false;
+    const fichasRescisao = (clienteData.fichasRescisao ?? []).map((item) => {
+      if (item.estagiarioId !== estagiarioId || item.status !== 'pendente') return item;
+      changed = true;
+      return {
+        ...item,
+        status: 'concluida' as const,
+        concluidaEm: now,
+      };
+    });
+    if (!changed) return false;
+    await updateDoc(clienteRef, {
+      fichasRescisao,
       updatedAt: new Date(),
     });
     return true;

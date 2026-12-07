@@ -118,6 +118,7 @@ export interface Cliente {
   formaCaptacaoDetalhe?: string;
   estagiariosVinculados?: string[];
   reposicoesPendentes?: ReposicaoPendente[];
+  fichasRescisao?: FichaRescisaoCopia[];
   filiais?: ClienteFilial[];
   termosAceite?: ClienteTermosAceite;
   createdAt: Date;
@@ -165,6 +166,19 @@ export interface ReposicaoPendente {
   estagiarioNome: string;
   dataSaida: string;
   filialId?: string;
+}
+
+export type FichaRescisaoStatus = 'pendente' | 'concluida';
+
+export interface FichaRescisaoCopia {
+  id: string;
+  estagiarioId?: string;
+  estagiarioNome: string;
+  cpf?: string;
+  dataInicio?: string;
+  status: FichaRescisaoStatus;
+  copiadoEm: string;
+  concluidaEm?: string;
 }
 
 export type RelatorioAdministrativoEventoTipo = 'contrato' | 'rescisao';
