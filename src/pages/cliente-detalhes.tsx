@@ -787,6 +787,54 @@ export default function ClienteDetalhes() {
   }, [id]);
 
   useEffect(() => {
+    if (!cliente?.id || loading || loadingEstagiarios) return;
+    const pending = (cliente.fichasRescisao ?? []).filter((item) => item.status === 'pendente');
+    if (pending.length === 0) return;
+    const linkedIds = new Set(
+      estagiarios.map((item) => item.id).filter((item): item is string => Boolean(item))
+    );
+    const orphanIds = [
+      ...new Set(
+        pending
+          .map((item) => item.estagiarioId?.trim() ?? '')
+          .filter((item) => item.length > 0 && !linkedIds.has(item))
+      ),
+    ];
+    if (orphanIds.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await Promise.all(
+          orphanIds.map((estagiarioId) =>
+            clientesService.cancelarFichaRescisaoPendente(cliente.id!, estagiarioId)
+          )
+        );
+        if (cancelled) return;
+        setCliente((prev) =>
+          prev
+            ? {
+                ...prev,
+                fichasRescisao: (prev.fichasRescisao ?? []).filter(
+                  (item) =>
+                    !(
+                      item.status === 'pendente' &&
+                      item.estagiarioId &&
+                      orphanIds.includes(item.estagiarioId)
+                    )
+                ),
+              }
+            : null
+        );
+      } catch (error) {
+        console.error(error);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cliente?.id, cliente?.fichasRescisao, estagiarios, loading, loadingEstagiarios]);
+
+  useEffect(() => {
     const handler = (event: Event) => {
       const detail = (
         event as CustomEvent<{ estagiarioId: string; notifiedAt: Date }>
@@ -1836,7 +1884,7 @@ export default function ClienteDetalhes() {
         }
         return { ...prev, fichasRescisao: fichas };
       });
-      toast.success('Ficha copiada. Status: Pendente.');
+      toast.success('Ficha copiada. Status: Rescisão pendente.');
       fecharMenu();
     } catch (error) {
       console.error(error);
@@ -1870,6 +1918,30 @@ export default function ClienteDetalhes() {
 
       await vinculacoesService.desvincularEstagiario(id as string, estagiarioId);
       await cancelContratoLinkTracking(id as string, estagiarioId);
+
+      if (desvincularModo === 'manual') {
+        try {
+          const cancelada = await clientesService.cancelarFichaRescisaoPendente(
+            id as string,
+            estagiarioId
+          );
+          if (cancelada) {
+            setCliente((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    fichasRescisao: (prev.fichasRescisao ?? []).filter(
+                      (item) =>
+                        !(item.estagiarioId === estagiarioId && item.status === 'pendente')
+                    ),
+                  }
+                : null
+            );
+          }
+        } catch (fichaError) {
+          console.error(fichaError);
+        }
+      }
 
       let reposicaoRegistrada = !comReposicao;
       if (comReposicao) {
@@ -3971,7 +4043,7 @@ export default function ClienteDetalhes() {
                                       ficha.estagiarioId === estagiario.id && ficha.status === 'pendente'
                                   ) && (
                                     <span className="inline-flex mt-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200">
-                                      Ficha de rescisão pendente
+                                      Rescisão pendente
                                     </span>
                                   )}
                                   {estagiario.estagioDataInicio?.trim() &&
@@ -4572,39 +4644,6 @@ export default function ClienteDetalhes() {
                   <h2 className="text-xl font-bold text-[#004085] dark:text-blue-400 mb-6">
                     Rescisão de estágio
                   </h2>
-
-                  {(cliente.fichasRescisao?.length ?? 0) > 0 && (
-                    <div className="mb-6 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-                      <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-                        Fichas copiadas
-                      </p>
-                      <ul className="space-y-2">
-                        {[...(cliente.fichasRescisao ?? [])]
-                          .sort((a, b) =>
-                            a.status === b.status ? 0 : a.status === 'pendente' ? -1 : 1
-                          )
-                          .map((ficha) => (
-                            <li
-                              key={ficha.id}
-                              className="flex items-center justify-between gap-3 text-sm"
-                            >
-                              <span className="text-gray-900 dark:text-gray-100">
-                                {ficha.estagiarioNome}
-                              </span>
-                              <span
-                                className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded-full ${
-                                  ficha.status === 'pendente'
-                                    ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200'
-                                    : 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200'
-                                }`}
-                              >
-                                {ficha.status === 'pendente' ? 'Pendente' : 'Concluída'}
-                              </span>
-                            </li>
-                          ))}
-                      </ul>
-                    </div>
-                  )}
 
                   {estagiariosAtivosRescisao.length === 0 ? (
                     <div className="text-center py-8">

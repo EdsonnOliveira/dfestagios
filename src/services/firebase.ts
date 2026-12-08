@@ -468,6 +468,26 @@ export const clientesService = {
     return true;
   },
 
+  async cancelarFichaRescisaoPendente(
+    clienteId: string,
+    estagiarioId: string
+  ): Promise<boolean> {
+    const clienteRef = doc(db, 'clientes', clienteId);
+    const snap = await getDoc(clienteRef);
+    if (!snap.exists()) return false;
+    const clienteData = snap.data() as Cliente;
+    const current = clienteData.fichasRescisao ?? [];
+    const fichasRescisao = current.filter(
+      (item) => !(item.estagiarioId === estagiarioId && item.status === 'pendente')
+    );
+    if (fichasRescisao.length === current.length) return false;
+    await updateDoc(clienteRef, {
+      fichasRescisao,
+      updatedAt: new Date(),
+    });
+    return true;
+  },
+
   async cancelReposicaoPendente(clienteId: string, reposicaoId: string): Promise<boolean> {
     const clienteRef = doc(db, 'clientes', clienteId);
     const snap = await getDoc(clienteRef);

@@ -761,8 +761,8 @@ export default function Clientes() {
       }
       if (filtroFichaRescisao) {
         const fichaText =
-          filtroFichaRescisao === 'pendente' ? 'Pendente' : 'Concluída';
-        filtrosAplicados.push(`Ficha de rescisão: "${fichaText}"`);
+          filtroFichaRescisao === 'pendente' ? 'Rescisão pendente' : 'Rescisão concluída';
+        filtrosAplicados.push(`Rescisão: "${fichaText}"`);
       }
       if (filtroMensalidade) {
         const mensalidadeText =
@@ -1584,7 +1584,7 @@ export default function Clientes() {
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Ficha de rescisão
+                  Rescisão
                 </label>
                 <select
                   value={filtroFichaRescisao}
@@ -1592,8 +1592,8 @@ export default function Clientes() {
                   className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-[#004085] dark:focus:ring-blue-400 focus:border-transparent bg-white dark:bg-slate-700 text-gray-900 dark:text-gray-100"
                 >
                   <option value="">Todos</option>
-                  <option value="pendente">Pendente</option>
-                  <option value="concluida">Concluída</option>
+                  <option value="pendente">Rescisão pendente</option>
+                  <option value="concluida">Rescisão concluída</option>
                 </select>
               </div>
 
@@ -1758,7 +1758,7 @@ export default function Clientes() {
                           </div>
                           {(cliente.fichasRescisao ?? []).some((ficha) => ficha.status === 'pendente') && (
                             <span className="inline-flex mt-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200">
-                              Ficha pendente
+                              Rescisão pendente
                             </span>
                           )}
                         </td>
