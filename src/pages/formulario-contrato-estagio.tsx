@@ -16,6 +16,12 @@ import {
   generateTceDocxBlob,
   type TceContractPayload
 } from '../services/tceDocxService';
+import {
+  downloadBlobAsFile,
+  generateTermosEstagiarioPdfBlob,
+  loadTermosAceitePdfAssets,
+  safeTermosEstagiarioFileBaseName,
+} from '../services/termosEstagiarioPdfService';
 import { driveStorageService } from '../services/driveStorageService';
 import { getSupabaseBrowserClient } from '../lib/supabaseClient';
 import { useAuth } from '../hooks/useAuth';
@@ -28,6 +34,13 @@ import {
   resolveEstagioFuncao,
   splitEstagioFuncao,
 } from '../constants/estagioFuncao';
+import {
+  TERMOS_ESTAGIARIO_CLAUSULAS,
+  TERMOS_ESTAGIARIO_DECLARACAO,
+  TERMOS_ESTAGIARIO_INTRO,
+  TERMOS_ESTAGIARIO_TITULO,
+  VERSAO_TERMOS_ESTAGIARIO,
+} from '../constants/termosEstagiario';
 import { formatBolsaInputFromDigits } from '../services/rescisaoCalcService';
 
 type Studying = 'sim' | 'nao' | '';
@@ -364,6 +377,7 @@ export default function FormularioContratoEstagio() {
   const [loadError, setLoadError] = useState(false);
   const [form, setForm] = useState<FormState>(initialForm);
   const [submitting, setSubmitting] = useState(false);
+  const [aceitouTermosEstagiario, setAceitouTermosEstagiario] = useState(false);
   const [loadingUniCnpj, setLoadingUniCnpj] = useState(false);
   const lastUniCnpjFetched = useRef<string>('');
   const uniCnpjLookupSeq = useRef(0);
@@ -586,6 +600,10 @@ export default function FormularioContratoEstagio() {
       toast.error(`Preencha: ${missing.join(', ')}.`);
       return;
     }
+    if (!aceitouTermosEstagiario) {
+      toast.error('Aceite os Termos de Direitos e Obrigações para concluir.');
+      return;
+    }
 
     const clienteIdRaw = readFormLinkQueryParam(router.query, 'clienteId');
     if (!clienteIdRaw) {
@@ -782,6 +800,32 @@ export default function FormularioContratoEstagio() {
         }
       );
 
+      const aceitoEm = new Date();
+      const cpfMasked = form.cpf.trim();
+      const termosAssets = await loadTermosAceitePdfAssets();
+      const termosBlob = generateTermosEstagiarioPdfBlob({
+        estagiarioNome: form.nomeCompleto.trim(),
+        estagiarioCpf: cpfMasked,
+        estagiarioDataNascimento: form.dataNascimento,
+        instituicaoEnsino:
+          form.estudando === 'sim' ? form.uniNome.trim() : '',
+        empresaConcedente:
+          empresaContratoSubmit.nomeFantasia?.trim() ||
+          empresaContratoSubmit.razaoSocial,
+        empresaCnpj: empresaContratoSubmit.cnpj,
+        supervisorEmpresa: '',
+        aceitoEm,
+        versaoTermos: VERSAO_TERMOS_ESTAGIARIO,
+        assets: termosAssets,
+      });
+      const termosBase = safeTermosEstagiarioFileBaseName(
+        form.nomeCompleto.trim()
+      );
+      const termosFileName = `${termosBase}_Termos_Direitos_Estagiario.pdf`;
+      const termosFile = new File([termosBlob], termosFileName, {
+        type: 'application/pdf',
+      });
+
       if (getSupabaseBrowserClient()) {
         const anterior = await estagiariosService.getById(estagiarioIdResult);
         if (anterior?.contratoPdfDrivePath) {
@@ -796,6 +840,43 @@ export default function FormularioContratoEstagio() {
           contratoPdfDrivePath: caminho
         });
         await vinculacoesService.setContractPath(estagiarioIdResult, caminho);
+
+        if (anterior?.termosDireitosAceite?.pdfDrivePath) {
+          try {
+            await driveStorageService.remove(
+              anterior.termosDireitosAceite.pdfDrivePath
+            );
+          } catch {
+            void 0;
+          }
+        }
+        const termosPath = await driveStorageService.upload('termo', termosFile);
+        await estagiariosService.update(estagiarioIdResult, {
+          termosDireitosAceite: {
+            aceito: true,
+            aceitoEm,
+            versaoTermos: VERSAO_TERMOS_ESTAGIARIO,
+            pdfDrivePath: termosPath,
+            ...(typeof navigator !== 'undefined' && navigator.userAgent
+              ? { userAgent: navigator.userAgent }
+              : {}),
+          },
+        });
+        await vinculacoesService.setTermosDireitosPath(
+          estagiarioIdResult,
+          termosPath
+        );
+      } else {
+        await estagiariosService.update(estagiarioIdResult, {
+          termosDireitosAceite: {
+            aceito: true,
+            aceitoEm,
+            versaoTermos: VERSAO_TERMOS_ESTAGIARIO,
+            ...(typeof navigator !== 'undefined' && navigator.userAgent
+              ? { userAgent: navigator.userAgent }
+              : {}),
+          },
+        });
       }
 
       await syncContratoPreenchidoStatus(estagiarioIdResult, clienteIdRaw);
@@ -805,6 +886,12 @@ export default function FormularioContratoEstagio() {
           ? 'Contrato atualizado com sucesso.'
           : 'Cadastro concluído com sucesso.'
       );
+      const querBaixar = window.confirm(
+        'Deseja baixar o PDF dos Termos de Direitos e Obrigações do Estagiário?'
+      );
+      if (querBaixar) {
+        downloadBlobAsFile(termosBlob, termosFileName);
+      }
       if (user) {
         void router.push(
           `/cliente-detalhes?id=${encodeURIComponent(clienteIdRaw)}`
@@ -1408,12 +1495,92 @@ export default function FormularioContratoEstagio() {
             )}
             </section>
 
+            <section className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-slate-800 p-5 shadow-sm space-y-4">
+              <h2 className="text-base font-bold text-[#004085] dark:text-blue-400 border-b border-gray-200 dark:border-gray-600 pb-2">
+                {TERMOS_ESTAGIARIO_TITULO}
+              </h2>
+              <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed">
+                {TERMOS_ESTAGIARIO_INTRO}
+              </p>
+              <div className="space-y-5 max-h-[50vh] overflow-y-auto pr-1">
+                {TERMOS_ESTAGIARIO_CLAUSULAS.map((clausula) => (
+                  <div key={`${clausula.numero}-${clausula.titulo}`} className="space-y-2">
+                    <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
+                      {clausula.numero}. {clausula.titulo}
+                    </h3>
+                    {clausula.itens && clausula.itens.length > 0 ? (
+                      <>
+                        {clausula.paragrafos[0] ? (
+                          <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed">
+                            {clausula.paragrafos[0]}
+                          </p>
+                        ) : null}
+                        <ul className="list-disc pl-5 space-y-2">
+                          {clausula.itens.map((item) => (
+                            <li
+                              key={item.slice(0, 48)}
+                              className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed"
+                            >
+                              {item}
+                            </li>
+                          ))}
+                        </ul>
+                        {clausula.paragrafos.slice(1).map((paragrafo) => (
+                          <p
+                            key={paragrafo.slice(0, 48)}
+                            className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed"
+                          >
+                            {paragrafo}
+                          </p>
+                        ))}
+                      </>
+                    ) : (
+                      clausula.paragrafos.map((paragrafo) => (
+                        <p
+                          key={paragrafo.slice(0, 48)}
+                          className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed"
+                        >
+                          {paragrafo}
+                        </p>
+                      ))
+                    )}
+                  </div>
+                ))}
+                <div className="space-y-2 border-t border-gray-200 dark:border-gray-600 pt-4">
+                  <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
+                    Registro de aceite
+                  </h3>
+                  <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed">
+                    {TERMOS_ESTAGIARIO_DECLARACAO}
+                  </p>
+                </div>
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Versão dos termos: {VERSAO_TERMOS_ESTAGIARIO}
+              </p>
+              <label className="flex items-start gap-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 rounded border-gray-300 text-[#004085] focus:ring-[#004085]"
+                  checked={aceitouTermosEstagiario}
+                  onChange={(e) => setAceitouTermosEstagiario(e.target.checked)}
+                />
+                <span className="text-sm text-gray-700 dark:text-gray-300">
+                  Li e aceito os Termos de Direitos e Obrigações do Estagiário.{' '}
+                  <span className="text-red-600 dark:text-red-400" aria-hidden="true">
+                    *
+                  </span>
+                </span>
+              </label>
+            </section>
+
             <div className="flex justify-center pb-8">
               <button
                 type="submit"
                 disabled={
                   submitting ||
                   empresaLoading ||
+                  !aceitouTermosEstagiario ||
                   (Boolean(linkClienteId) && !empresa)
                 }
                 className="px-8 py-3 bg-[#004085] dark:bg-blue-600 text-white font-medium rounded-lg hover:bg-[#0056B3] dark:hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"

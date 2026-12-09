@@ -266,6 +266,7 @@ export default function ClienteDetalhes() {
     height: 120
   });
   const [loadingContractEstagiarioId, setLoadingContractEstagiarioId] = useState<string | null>(null);
+  const [loadingTermosEstagiarioId, setLoadingTermosEstagiarioId] = useState<string | null>(null);
   const [contractPreviewOpen, setContractPreviewOpen] = useState(false);
   const [contractPreviewUrl, setContractPreviewUrl] = useState<string | null>(null);
   const [contractPreviewPath, setContractPreviewPath] = useState<string | null>(null);
@@ -2876,6 +2877,52 @@ export default function ClienteDetalhes() {
     }
   };
 
+  const handleDownloadInternTermos = async (estagiario: EstagiarioWithCompanyEntry) => {
+    if (!estagiario.id) return;
+    const path = estagiario.termosDireitosAceite?.pdfDrivePath?.trim() ?? '';
+    if (!path) {
+      toast.error(
+        'Termos do estagiário ainda não disponíveis. Peça o preenchimento do formulário de contrato.'
+      );
+      fecharMenu();
+      return;
+    }
+    if (!getSupabaseBrowserClient()) {
+      toast.error('Configure o Drive (Supabase) para baixar os termos.');
+      fecharMenu();
+      return;
+    }
+    setLoadingTermosEstagiarioId(estagiario.id);
+    try {
+      const url = await driveStorageService.getSignedDownloadUrl(path);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('download failed');
+      const blob = await res.blob();
+      const seg = path.split('/').pop() ?? '';
+      const displayName = seg
+        ? displayNameFromStorageName(seg)
+        : `Termos_Direitos_${(estagiario.nome || 'Estagiario').replace(/[^\w.\-()+ ]/g, '_')}.pdf`;
+      const downloadName = displayName.toLowerCase().endsWith('.pdf')
+        ? displayName
+        : `${displayName}.pdf`;
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = downloadName;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+      fecharMenu();
+    } catch (error) {
+      console.error(error);
+      toast.error('Não foi possível baixar os termos do estagiário.');
+    } finally {
+      setLoadingTermosEstagiarioId(null);
+    }
+  };
+
   const handleViewInternContract = async (estagiario: EstagiarioWithCompanyEntry) => {
     if (!estagiario.id) return;
     if (!getSupabaseBrowserClient()) {
@@ -3953,8 +4000,8 @@ export default function ClienteDetalhes() {
                                 className="intern-row hover:bg-gray-50 dark:hover:bg-slate-700 cursor-pointer"
                                 onClick={(e) =>
                                   toggleMenu(internRowMenuId(estagiario.id!), e, {
-                                    width: 224,
-                                    height: 220
+                                    width: 240,
+                                    height: 260
                                   })
                                 }
                               >
@@ -3965,8 +4012,8 @@ export default function ClienteDetalhes() {
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         toggleMenu(internRowMenuId(estagiario.id!), e, {
-                                          width: 224,
-                                          height: 220
+                                          width: 240,
+                                          height: 260
                                         });
                                       }}
                                       className="menu-button p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded-full hover:bg-gray-100 dark:hover:bg-slate-700"
@@ -4000,6 +4047,21 @@ export default function ClienteDetalhes() {
                                               </span>
                                             ) : (
                                               'Ver Contrato'
+                                            )}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                            disabled={loadingTermosEstagiarioId === estagiario.id}
+                                            onClick={() => void handleDownloadInternTermos(estagiario)}
+                                          >
+                                            {loadingTermosEstagiarioId === estagiario.id ? (
+                                              <span className="inline-flex items-center gap-2">
+                                                <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                                                Baixar termos do estagiário
+                                              </span>
+                                            ) : (
+                                              'Baixar termos do estagiário'
                                             )}
                                           </button>
                                           <button

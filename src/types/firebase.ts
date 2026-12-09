@@ -1,3 +1,11 @@
+export interface EstagiarioTermosDireitosAceite {
+  aceito: boolean;
+  aceitoEm: Date;
+  versaoTermos: string;
+  pdfDrivePath?: string;
+  userAgent?: string;
+}
+
 export interface Estagiario {
   id?: string;
   nome: string;
@@ -41,6 +49,7 @@ export interface Estagiario {
   status: 'ativo' | 'inativo';
   motivoInativacao?: string;
   contratoPdfDrivePath?: string;
+  termosDireitosAceite?: EstagiarioTermosDireitosAceite;
   estagioDataInicio?: string;
   oneYearContractCompanyNotifiedAt?: Date;
   estagioValorBolsa?: string;
@@ -204,6 +213,7 @@ export interface VinculacaoEstagiario {
   dataVinculacao: Date;
   status: 'ativo' | 'inativo';
   contratoPdfDrivePath?: string;
+  termosDireitosPdfDrivePath?: string;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -7,6 +7,7 @@ export type StudentInternship = {
   endDate: string | null;
   active: boolean;
   tcePath: string | null;
+  termosDireitosPath: string | null;
   durationDays: number;
   certificateEligible: boolean;
 };
@@ -100,6 +101,11 @@ export function buildStudentInternships(
       endDate,
       active,
       tcePath: link.contratoPdfDrivePath ?? (active && links.length === 1 ? profile.contratoPdfDrivePath ?? null : null),
+      termosDireitosPath:
+        link.termosDireitosPdfDrivePath ??
+        (active && links.length === 1
+          ? profile.termosDireitosAceite?.pdfDrivePath ?? null
+          : null),
       durationDays: !active && !endDate ? 0 : eligibility.days,
       certificateEligible: Boolean((active || endDate) && eligibility.eligible),
     });

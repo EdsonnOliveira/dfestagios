@@ -590,6 +590,9 @@ export const vinculacoesService = {
         dataVinculacao,
         status: 'ativo',
         ...(estagiario?.contratoPdfDrivePath ? { contratoPdfDrivePath: estagiario.contratoPdfDrivePath } : {}),
+        ...(estagiario?.termosDireitosAceite?.pdfDrivePath
+          ? { termosDireitosPdfDrivePath: estagiario.termosDireitosAceite.pdfDrivePath }
+          : {}),
         createdAt: now,
         updatedAt: now
       });
@@ -625,6 +628,20 @@ export const vinculacoesService = {
     const q = query(collection(db, 'vinculacoes'), where('estagiarioId', '==', estagiarioId), where('status', '==', 'ativo'));
     const snapshot = await getDocs(q);
     await Promise.all(snapshot.docs.map((item) => updateDoc(item.ref, { contratoPdfDrivePath: path, updatedAt: new Date() })));
+  },
+
+  async setTermosDireitosPath(estagiarioId: string, path: string): Promise<void> {
+    const q = query(
+      collection(db, 'vinculacoes'),
+      where('estagiarioId', '==', estagiarioId),
+      where('status', '==', 'ativo')
+    );
+    const snapshot = await getDocs(q);
+    await Promise.all(
+      snapshot.docs.map((item) =>
+        updateDoc(item.ref, { termosDireitosPdfDrivePath: path, updatedAt: new Date() })
+      )
+    );
   },
 
   async desvincularEstagiario(clienteId: string, estagiarioId: string) {
