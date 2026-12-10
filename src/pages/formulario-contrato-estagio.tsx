@@ -14,6 +14,7 @@ import { clientesService, estagiariosService, vinculacoesService, syncContratoPr
 import { relatorioAdministrativoService } from '../services/relatorioAdministrativoService';
 import {
   generateTceDocxBlob,
+  TCE_IE_DEFAULT_NOME,
   type TceContractPayload
 } from '../services/tceDocxService';
 import {
@@ -808,12 +809,14 @@ export default function FormularioContratoEstagio() {
         estagiarioCpf: cpfMasked,
         estagiarioDataNascimento: form.dataNascimento,
         instituicaoEnsino:
-          form.estudando === 'sim' ? form.uniNome.trim() : '',
+          form.estudando === 'sim'
+            ? form.uniNome.trim()
+            : TCE_IE_DEFAULT_NOME,
         empresaConcedente:
           empresaContratoSubmit.nomeFantasia?.trim() ||
           empresaContratoSubmit.razaoSocial,
         empresaCnpj: empresaContratoSubmit.cnpj,
-        supervisorEmpresa: '',
+        supervisorEmpresa: empresaContratoSubmit.responsavel?.trim() || '',
         aceitoEm,
         versaoTermos: VERSAO_TERMOS_ESTAGIARIO,
         assets: termosAssets,

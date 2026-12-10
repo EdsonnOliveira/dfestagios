@@ -49,15 +49,15 @@ const GRAY: RgbColor = [100, 100, 100];
 
 const MARGIN_X = 65.2;
 const BORDER_OFFSET = 24;
-const LINE_HEIGHT = 15.05;
-const PARAGRAPH_GAP = 5.05;
-const HEADING_TO_BODY = 19;
-const CLAUSE_GAP = 22;
-const FIRST_PAGE_START = 164;
-const NEXT_PAGE_START = 147.1;
-const PAGE_BOTTOM_LIMIT = 780;
+const LINE_HEIGHT = 13.6;
+const PARAGRAPH_GAP = 2.2;
+const HEADING_TO_BODY = 14;
+const CLAUSE_GAP = 11;
+const FIRST_PAGE_START = 150;
+const NEXT_PAGE_START = 140;
+const PAGE_BOTTOM_LIMIT = 788;
 const FOOTER_BASELINE = 803.1;
-const BODY_FONT_SIZE = 11;
+const BODY_FONT_SIZE = 10.5;
 const WRAP_TOLERANCE = 7.9;
 
 function formatDateBr(date: Date): string {
@@ -220,7 +220,7 @@ export function generateTermosEstagiarioPdfBlob(
   };
 
   const writeLabelValue = (label: string, value: string) => {
-    ensureSpace(22);
+    ensureSpace(18);
     setText(BODY_FONT_SIZE, 'bold');
     doc.text(label, MARGIN_X, y);
     const labelWidth = doc.getTextWidth(label);
@@ -237,7 +237,7 @@ export function generateTermosEstagiarioPdfBlob(
         y + index * LINE_HEIGHT
       );
     });
-    y += Math.max(20, wrapped.length * LINE_HEIGHT + 4);
+    y += Math.max(16, wrapped.length * LINE_HEIGHT + 2);
   };
 
   const wrapParagraph = (text: string): string[] => {
@@ -245,15 +245,19 @@ export function generateTermosEstagiarioPdfBlob(
     return doc.splitTextToSize(text, contentWidth + WRAP_TOLERANCE) as string[];
   };
 
-  const writeParagraph = (text: string, isLastInBlock: boolean) => {
+  const measureParagraph = (text: string): number => wrapParagraph(text).length;
+
+  const writeParagraph = (text: string, isLastInBlock: boolean): number => {
     const lines = wrapParagraph(text);
-    ensureSpace(lines.length * LINE_HEIGHT + 8);
+    ensureSpace(lines.length * LINE_HEIGHT + 6);
     lines.forEach((line, index) => {
       doc.text(line, MARGIN_X, y + index * LINE_HEIGHT);
     });
-    y +=
-      (lines.length - 1) * LINE_HEIGHT +
+    const lastBaseline = y + (lines.length - 1) * LINE_HEIGHT;
+    y =
+      lastBaseline +
       (isLastInBlock ? CLAUSE_GAP : LINE_HEIGHT + PARAGRAPH_GAP);
+    return lastBaseline;
   };
 
   const writeBullet = (text: string, isLast: boolean) => {
@@ -263,7 +267,7 @@ export function generateTermosEstagiarioPdfBlob(
       text,
       contentWidth - 14 + WRAP_TOLERANCE
     ) as string[];
-    ensureSpace(lines.length * LINE_HEIGHT + 8);
+    ensureSpace(lines.length * LINE_HEIGHT + 6);
     doc.text(bullet, MARGIN_X, y);
     lines.forEach((line, index) => {
       doc.text(line, MARGIN_X + 14, y + index * LINE_HEIGHT);
@@ -274,7 +278,7 @@ export function generateTermosEstagiarioPdfBlob(
   };
 
   const writeHeading = (text: string, color: RgbColor = NAVY) => {
-    ensureSpace(HEADING_TO_BODY + 20);
+    ensureSpace(HEADING_TO_BODY + 14);
     setText(BODY_FONT_SIZE, 'bold', color);
     doc.text(text, MARGIN_X, y);
     y += HEADING_TO_BODY;
@@ -282,9 +286,9 @@ export function generateTermosEstagiarioPdfBlob(
 
   drawPageDecoration(1);
 
-  writeCentered('TERMOS DE DIREITOS E', 18, 'bold', 24);
-  writeCentered('OBRIGAÇÕES DO ESTAGIÁRIO', 18, 'bold', 24);
-  writeCentered(TERMOS_ESTAGIARIO_SUBTITULO, 11, 'normal', 28);
+  writeCentered('TERMOS DE DIREITOS E', 16, 'bold', 18);
+  writeCentered('OBRIGAÇÕES DO ESTAGIÁRIO', 16, 'bold', 18);
+  writeCentered(TERMOS_ESTAGIARIO_SUBTITULO, 10, 'normal', 18);
   writeParagraph(TERMOS_ESTAGIARIO_INTRO, false);
 
   writeHeading('IDENTIFICAÇÃO', BLUE);
@@ -305,7 +309,7 @@ export function generateTermosEstagiarioPdfBlob(
     'Supervisor(a) na empresa:',
     input.supervisorEmpresa?.trim() || ''
   );
-  y += 8;
+  y += 2;
 
   for (const clausula of TERMOS_ESTAGIARIO_CLAUSULAS) {
     const ordinal = CLAUSULA_ORDINALS[clausula.numero] ?? `${clausula.numero}`;
@@ -316,7 +320,10 @@ export function generateTermosEstagiarioPdfBlob(
         writeParagraph(clausula.paragrafos[0], false);
       }
       itens.forEach((item, index) => {
-        writeBullet(item, index === itens.length - 1 && clausula.paragrafos.length <= 1);
+        writeBullet(
+          item,
+          index === itens.length - 1 && clausula.paragrafos.length <= 1
+        );
       });
       clausula.paragrafos.slice(1).forEach((paragrafo, index, list) => {
         writeParagraph(paragrafo, index === list.length - 1);
@@ -328,9 +335,16 @@ export function generateTermosEstagiarioPdfBlob(
     }
   }
 
-  ensureSpace(160);
+  const declaracaoLines = measureParagraph(TERMOS_ESTAGIARIO_DECLARACAO);
+  const registroHeight =
+    HEADING_TO_BODY + declaracaoLines * LINE_HEIGHT + 78;
+  if (y + registroHeight > PAGE_BOTTOM_LIMIT) addPage();
+
   writeHeading('REGISTRO DE ACEITE', BLUE);
-  writeParagraph(TERMOS_ESTAGIARIO_DECLARACAO, false);
+  const declaracaoLastBaseline = writeParagraph(
+    TERMOS_ESTAGIARIO_DECLARACAO,
+    false
+  );
 
   const infoLines = [
     `Estagiário(a): ${input.estagiarioNome}`,
@@ -339,9 +353,8 @@ export function generateTermosEstagiarioPdfBlob(
     `Horário do aceite: ${formatTimeBr(input.aceitoEm)}`,
     `Versão dos termos: ${versaoTermos}`,
   ];
-  let infoY = y + 10;
+  let infoY = declaracaoLastBaseline + 18;
   for (const line of infoLines) {
-    ensureSpace(20);
     setText(BODY_FONT_SIZE, 'normal');
     doc.text(line, MARGIN_X, infoY);
     infoY += LINE_HEIGHT;
@@ -350,9 +363,8 @@ export function generateTermosEstagiarioPdfBlob(
   const signatureColumnX = 320;
   const signatureColumnWidth = rightEdge - signatureColumnX;
   const signatureCenterX = signatureColumnX + signatureColumnWidth / 2;
-  const signatureBaseline = y + 40;
-  ensureSpace(90);
-  let signatureSize = 22;
+  const signatureBaseline = declaracaoLastBaseline + 42;
+  let signatureSize = 20;
   doc.setFont(signatureFont, signatureStyle);
   doc.setFontSize(signatureSize);
   while (
@@ -374,18 +386,18 @@ export function generateTermosEstagiarioPdfBlob(
     rightEdge,
     signatureBaseline + 6
   );
-  setText(9, 'normal');
+  setText(8, 'normal');
   doc.text(
     'Assinatura eletrônica do(a) estagiário(a)',
     signatureCenterX,
-    signatureBaseline + 19,
+    signatureBaseline + 17,
     { align: 'center' }
   );
-  setText(8, 'normal', GRAY);
+  setText(7.5, 'normal', GRAY);
   doc.text(
     `Assinado eletronicamente em ${aceiteDateTime}`,
     signatureCenterX,
-    signatureBaseline + 31,
+    signatureBaseline + 28,
     { align: 'center' }
   );
 

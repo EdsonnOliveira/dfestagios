@@ -99,7 +99,7 @@ function resolveEmpresaUf(explicitUf: string, cidade: string): string {
   return 'DF';
 }
 
-const TCE_IE_DEFAULT_NOME =
+export const TCE_IE_DEFAULT_NOME =
   'PLATAFORMA APRENDA MAIS (MEC) – GOVERNO FEDERAL';
 const TCE_IE_DEFAULT_RAZAO_SOCIAL = 'Caixa escolar';
 const TCE_IE_DEFAULT_TELEFONE = '0800 616161';
