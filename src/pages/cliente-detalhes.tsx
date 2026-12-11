@@ -1893,6 +1893,34 @@ export default function ClienteDetalhes() {
     }
   };
 
+  const handleCancelarFichaRescisao = async (estagiario: EstagiarioWithCompanyEntry) => {
+    if (!cliente?.id || !estagiario.id) return;
+    try {
+      const cancelada = await clientesService.cancelarFichaRescisaoPendente(
+        cliente.id,
+        estagiario.id
+      );
+      if (cancelada) {
+        setCliente((prev) =>
+          prev
+            ? {
+                ...prev,
+                fichasRescisao: (prev.fichasRescisao ?? []).filter(
+                  (item) =>
+                    !(item.estagiarioId === estagiario.id && item.status === 'pendente')
+                ),
+              }
+            : null
+        );
+        toast.success('Ficha de rescisão cancelada.');
+      }
+      fecharMenu();
+    } catch (error) {
+      console.error(error);
+      toast.error('Não foi possível cancelar a ficha de rescisão.');
+    }
+  };
+
   const handleOpenDesvincularModal = (estagiario: EstagiarioWithCompanyEntry) => {
     setDesvincularModo('manual');
     setEstagiarioParaDesvincular(estagiario);
@@ -4078,6 +4106,19 @@ export default function ClienteDetalhes() {
                                           >
                                             Copiar Ficha de rescisão
                                           </button>
+                                          {(cliente?.fichasRescisao ?? []).some(
+                                            (ficha) =>
+                                              ficha.estagiarioId === estagiario.id &&
+                                              ficha.status === 'pendente'
+                                          ) && (
+                                            <button
+                                              type="button"
+                                              className="block w-full text-left px-4 py-2 text-sm text-amber-700 dark:text-amber-300 hover:bg-gray-100 dark:hover:bg-slate-700"
+                                              onClick={() => void handleCancelarFichaRescisao(estagiario)}
+                                            >
+                                              Cancelar ficha de rescisão
+                                            </button>
+                                          )}
                                           <button
                                             type="button"
                                             className="block w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"

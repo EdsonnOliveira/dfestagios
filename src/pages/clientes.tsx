@@ -17,6 +17,7 @@ import {
 import {
   getAtivosCount,
   getMensalidadeQuadroDivergencia,
+  shouldValidateMensalidadeQuadro,
 } from '../lib/mensalidadeQuadro';
 
 const emptyFilialForm = {
@@ -732,6 +733,8 @@ export default function Clientes() {
         filtrosAplicados.push('Divergência quadro: Com divergência');
       } else if (filtroDivergenciaQuadro === 'sem-divergencia') {
         filtrosAplicados.push('Divergência quadro: Sem divergência');
+      } else if (filtroDivergenciaQuadro === 'sem-validacao') {
+        filtrosAplicados.push('Divergência quadro: Sem validação');
       }
       if (filtroCnpj) filtrosAplicados.push(`CNPJ: "${filtroCnpj}"`);
       if (filtroCidade) filtrosAplicados.push(`Cidade: "${filtroCidade}"`);
@@ -1025,10 +1028,15 @@ export default function Clientes() {
         (filtroMensalidade === 'com-mensalidade' && temMensalidade) ||
         (filtroMensalidade === 'sem-mensalidade' && !temMensalidade);
       const temDivergencia = clienteTemDivergenciaQuadro(cliente);
+      const temValidacaoQuadro = shouldValidateMensalidadeQuadro(
+        cliente.valorPorEstagiario,
+        cliente.validarQuadroFinanceiro
+      );
       const matchDivergencia =
         filtroDivergenciaQuadro === '' ||
         (filtroDivergenciaQuadro === 'com-divergencia' && temDivergencia) ||
-        (filtroDivergenciaQuadro === 'sem-divergencia' && !temDivergencia);
+        (filtroDivergenciaQuadro === 'sem-divergencia' && !temDivergencia) ||
+        (filtroDivergenciaQuadro === 'sem-validacao' && !temValidacaoQuadro);
 
       return (
         matchRazaoSocial &&
@@ -1641,6 +1649,7 @@ export default function Clientes() {
                   <option value="">Todos</option>
                   <option value="com-divergencia">Com divergência</option>
                   <option value="sem-divergencia">Sem divergência</option>
+                  <option value="sem-validacao">Sem validação</option>
                 </select>
               </div>
 
