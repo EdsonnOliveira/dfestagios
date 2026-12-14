@@ -1,6 +1,7 @@
 import { useRouter } from 'next/router';
 import { useAuth } from '../hooks/useAuth';
 import { useEffect, useRef } from 'react';
+import { isPanelAdminEmail } from '../constants/admin';
 import { auth } from '../lib/firebase';
 import { isStudentAccountEmail } from '../lib/studentAuth';
 
@@ -12,6 +13,7 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   const { user, loading } = useAuth();
   const router = useRouter();
   const isStudent = isStudentAccountEmail(user?.email);
+  const isPanelAdmin = isPanelAdminEmail(user?.email);
   const hadUserRef = useRef(false);
 
   useEffect(() => {
@@ -23,17 +25,29 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   useEffect(() => {
     if (loading) return;
 
-    if (user && !isStudent) return;
+    if (user && isPanelAdmin) return;
 
     if (user && isStudent) {
       void router.replace('/area-estudante');
       return;
     }
 
+    if (user && !isPanelAdmin) {
+      void (async () => {
+        try {
+          await auth.signOut();
+        } catch {
+          void 0;
+        }
+        void router.replace('/login');
+      })();
+      return;
+    }
+
     const delayMs = hadUserRef.current ? 800 : 0;
     const timer = window.setTimeout(() => {
       const current = auth.currentUser;
-      if (current && !isStudentAccountEmail(current.email)) {
+      if (current && isPanelAdminEmail(current.email)) {
         window.dispatchEvent(new Event('df-auth-sync'));
         return;
       }
@@ -46,7 +60,7 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
     }, delayMs);
 
     return () => window.clearTimeout(timer);
-  }, [loading, user, isStudent, router]);
+  }, [loading, user, isStudent, isPanelAdmin, router]);
 
   if (loading) {
     return (
@@ -59,7 +73,7 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
     );
   }
 
-  if (!user || isStudent) {
+  if (!user || !isPanelAdmin) {
     if (hadUserRef.current && !user) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-gray-50">

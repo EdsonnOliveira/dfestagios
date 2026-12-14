@@ -2,6 +2,7 @@ import Image from 'next/image';
 import { useState, useEffect } from 'react';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
+import { safeWhatsAppUrl } from '../lib/safeExternalUrl';
 import { gruposService } from '../services/firebase';
 import { Grupo } from '../types/firebase';
 
@@ -25,7 +26,9 @@ export default function Grupos() {
   }, []);
 
   const openGrupo = (link: string) => {
-    window.open(link, '_blank');
+    const safe = safeWhatsAppUrl(link);
+    if (!safe) return;
+    window.open(safe, '_blank', 'noopener,noreferrer');
   };
 
   return (

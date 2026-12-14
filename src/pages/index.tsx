@@ -5,6 +5,7 @@ import HomeHeader from '../components/HomeHeader';
 import HomeFooter from '../components/HomeFooter';
 import PublicIcon from '../components/PublicIcon';
 import { VacancyCard, usePublicVacancies } from '../components/PublicVacancies';
+import { safeWhatsAppUrl } from '../lib/safeExternalUrl';
 import { gruposService } from '../services/firebase';
 import type { Grupo } from '../types/firebase';
 import heroStyles from '../styles/HomeHero.module.css';
@@ -176,7 +177,14 @@ export default function Home() {
                   <span className={styles.groupIcon}><span className={styles.groupIconInner}><PublicIcon name="users" size={50} /></span><span className={styles.groupWhatsapp}><PublicIcon name="phone" size={24} /></span></span>
                   <strong>{/^grupo de vagas\s*\d+$/i.test(group.titulo.trim()) ? `Grupo de Vagas ${String(Number(group.titulo.match(/\d+/)?.[0])).padStart(2, '0')}` : group.titulo}</strong>
                   <p>Oportunidades de estágio<br />Vagas divulgadas regularmente</p>
-                  <a href={group.link} target="_blank" rel="noopener noreferrer"><PublicIcon name="phone" size={24} />Entrar no grupo <span>→</span></a>
+                  {(() => {
+                    const safeLink = safeWhatsAppUrl(group.link);
+                    return safeLink ? (
+                      <a href={safeLink} target="_blank" rel="noopener noreferrer"><PublicIcon name="phone" size={24} />Entrar no grupo <span>→</span></a>
+                    ) : (
+                      <span className={styles.empty}>Link indisponível</span>
+                    );
+                  })()}
                 </article>
               )) : <div className={styles.empty}>Nenhum grupo disponível no momento.</div>}
           </div>

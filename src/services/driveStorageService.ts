@@ -1,10 +1,25 @@
-import { getSupabaseBrowserClient } from '../lib/supabaseClient';
+import { isPanelAdminEmail } from '../constants/admin';
+import { auth } from '../lib/firebase';
+import { assertPanelUser } from '../lib/panelAuth';
 
 export const DRIVE_BUCKET = 'painel-drive';
 
 const NAME_MARKER = '###';
+const ALLOWED_DRIVE_PREFIXES = ['contrato/', 'termo/', 'outro/'] as const;
 
 export type DriveCategory = 'contrato' | 'termo' | 'outro';
+
+function assertAllowedDrivePath(fullPath: string): void {
+  const path = fullPath.trim();
+  if (
+    !path ||
+    path.includes('..') ||
+    path.includes('\\') ||
+    !ALLOWED_DRIVE_PREFIXES.some((prefix) => path.startsWith(prefix))
+  ) {
+    throw new Error('Caminho de arquivo não autorizado.');
+  }
+}
 
 export interface DriveFileRow {
   storageName: string;
@@ -16,115 +31,175 @@ export interface DriveFileRow {
   mimeType: string | null;
 }
 
-function getClient() {
-  const c = getSupabaseBrowserClient();
-  if (!c) {
-    throw new Error('SUPABASE_CONFIG_MISSING');
-  }
-  return c;
-}
-
-function buildStorageName(originalSafeName: string): string {
-  return `${crypto.randomUUID()}${NAME_MARKER}${originalSafeName}`;
-}
-
 export function displayNameFromStorageName(storageName: string): string {
   const i = storageName.indexOf(NAME_MARKER);
   if (i === -1) return storageName;
   return storageName.slice(i + NAME_MARKER.length);
 }
 
-function sanitizeOriginalFileName(name: string): string {
-  return name.replace(/[^\w.\-()+ ]/g, '_').trim() || 'arquivo';
+async function authHeader(): Promise<Record<string, string>> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Faça login para continuar.');
+  const idToken = await user.getIdToken();
+  return { Authorization: `Bearer ${idToken}` };
 }
 
-function fileSizeFromMetadata(metadata: Record<string, unknown> | undefined): number | null {
-  if (!metadata || typeof metadata !== 'object') return null;
-  const raw = metadata.size;
-  if (typeof raw === 'number') return raw;
-  if (typeof raw === 'string') {
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : null;
+async function fileToBase64(file: File): Promise<string> {
+  const buffer = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < buffer.length; i += 1) {
+    binary += String.fromCharCode(buffer[i]!);
   }
-  return null;
+  return btoa(binary);
 }
 
-function fileMimeTypeFromMetadata(metadata: Record<string, unknown> | undefined): string | null {
-  if (!metadata || typeof metadata !== 'object') return null;
-  const candidates = [metadata.mimetype, metadata.contentType];
-  for (const value of candidates) {
-    if (typeof value === 'string' && value.trim()) return value.trim().toLowerCase();
-  }
-  return null;
-}
+export type DriveUploadResult = { path: string; proof?: string };
 
 export const driveStorageService = {
-  async upload(category: DriveCategory, file: File): Promise<string> {
-    const supabase = getClient();
-    const safe = sanitizeOriginalFileName(file.name);
-    const storageName = buildStorageName(safe);
-    const path = `${category}/${storageName}`;
-    const { error } = await supabase.storage.from(DRIVE_BUCKET).upload(path, file, {
-      cacheControl: '3600',
-      upsert: false,
-      contentType: file.type || undefined,
+  async upload(
+    category: DriveCategory,
+    file: File,
+    options?: { formLinkToken?: string }
+  ): Promise<DriveUploadResult> {
+    const contentBase64 = await fileToBase64(file);
+
+    if (isPanelAdminEmail(auth.currentUser?.email)) {
+      assertPanelUser();
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(await authHeader()),
+      };
+      const res = await fetch('/api/drive/upload', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          category,
+          fileName: file.name,
+          contentType: file.type || 'application/octet-stream',
+          contentBase64,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        path?: string;
+        error?: string;
+      };
+      if (!res.ok || !body.ok || !body.path) {
+        throw new Error(body.error || 'Falha ao enviar o arquivo.');
+      }
+      return { path: body.path };
+    }
+
+    // Public contract/aceite: signed form-link token → service-role upload.
+    const formToken = options?.formLinkToken?.trim();
+    if (!formToken) {
+      throw new Error('Link de formulário necessário para enviar arquivos.');
+    }
+    if (category !== 'contrato' && category !== 'termo') {
+      throw new Error('Upload não autorizado.');
+    }
+    const res = await fetch('/api/drive/form-upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: formToken,
+        category,
+        fileName: file.name,
+        contentType: file.type || 'application/pdf',
+        contentBase64,
+      }),
     });
-    if (error) throw error;
-    return path;
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      path?: string;
+      proof?: string;
+      error?: string;
+    };
+    if (!res.ok || !body.ok || !body.path || !body.proof) {
+      throw new Error(body.error || 'Falha ao enviar o arquivo.');
+    }
+    return { path: body.path, proof: body.proof };
   },
 
   async listAll(): Promise<DriveFileRow[]> {
-    const supabase = getClient();
-    const categories: DriveCategory[] = ['contrato', 'termo', 'outro'];
-    const rows: DriveFileRow[] = [];
-    for (const cat of categories) {
-      const { data, error } = await supabase.storage.from(DRIVE_BUCKET).list(cat, {
-        limit: 200,
-        sortBy: { column: 'created_at', order: 'desc' },
-      });
-      if (error) throw error;
-      for (const obj of data ?? []) {
-        if (!obj.name) continue;
-        rows.push({
-          storageName: obj.name,
-          fullPath: `${cat}/${obj.name}`,
-          category: cat,
-          displayName: displayNameFromStorageName(obj.name),
-          createdAt: obj.created_at ?? null,
-          size: fileSizeFromMetadata(obj.metadata as Record<string, unknown> | undefined),
-          mimeType: fileMimeTypeFromMetadata(
-            obj.metadata as Record<string, unknown> | undefined,
-          ),
-        });
-      }
+    assertPanelUser();
+    const headers = await authHeader();
+    const res = await fetch('/api/drive/list', { headers });
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      files?: DriveFileRow[];
+      error?: string;
+    };
+    if (!res.ok || !body.ok || !Array.isArray(body.files)) {
+      throw new Error(body.error || 'Não foi possível listar arquivos.');
     }
-    rows.sort((a, b) => {
-      const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return tb - ta;
+    return body.files;
+  },
+
+  async getSignedDownloadUrl(
+    fullPath: string,
+    options?: { formLinkToken?: string }
+  ): Promise<string> {
+    assertAllowedDrivePath(fullPath);
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (auth.currentUser) {
+      Object.assign(headers, await authHeader());
+    }
+    const res = await fetch('/api/drive/signed-url', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        path: fullPath,
+        ...(options?.formLinkToken
+          ? { token: options.formLinkToken }
+          : {}),
+      }),
     });
-    return rows;
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      url?: string;
+      error?: string;
+    };
+    if (!res.ok || !body.ok || !body.url) {
+      throw new Error(body.error || 'Não foi possível gerar o link de download.');
+    }
+    return body.url;
   },
 
-  async getSignedDownloadUrl(fullPath: string): Promise<string> {
-    const supabase = getClient();
-    const { data, error } = await supabase.storage
-      .from(DRIVE_BUCKET)
-      .createSignedUrl(fullPath, 3600);
-    if (error) throw error;
-    return data.signedUrl;
-  },
-
-  async getFileBlob(fullPath: string): Promise<Blob> {
-    const supabase = getClient();
-    const { data, error } = await supabase.storage.from(DRIVE_BUCKET).download(fullPath);
-    if (error || !data) throw error ?? new Error('Arquivo indisponível.');
-    return data;
+  async getFileBlob(
+    fullPath: string,
+    options?: { formLinkToken?: string }
+  ): Promise<Blob> {
+    const url = await this.getSignedDownloadUrl(fullPath, options);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Arquivo indisponível.');
+    return res.blob();
   },
 
   async remove(fullPath: string): Promise<void> {
-    const supabase = getClient();
-    const { error } = await supabase.storage.from(DRIVE_BUCKET).remove([fullPath]);
-    if (error) throw error;
+    assertAllowedDrivePath(fullPath);
+    if (!auth.currentUser) {
+      // Public forms cannot delete; leave orphan and overwrite via new UUID path.
+      return;
+    }
+    assertPanelUser();
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(await authHeader()),
+    };
+    const res = await fetch('/api/drive/remove', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ path: fullPath }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !body.ok) {
+      throw new Error(body.error || 'Não foi possível remover o arquivo.');
+    }
   },
 };

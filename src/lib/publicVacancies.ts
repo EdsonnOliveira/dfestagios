@@ -2,6 +2,43 @@ import type { Entrevista } from '../types/firebase';
 
 const CANDIDATE_WHATSAPP = '5561998109169';
 
+/**
+ * Strip fields that must not sit in public-page memory/cache
+ * (clienteId, full address, company internals, interview contact, free-text requisitos).
+ * sexoVaga is resolved here so requisitos text need not be retained.
+ */
+export function toPublicVacancy(entrevista: Entrevista): Entrevista {
+  // Resolve audience before dropping free-text requisitos from public memory.
+  let sexoVaga = entrevista.sexoVaga;
+  if (!sexoVaga) {
+    const requirements = entrevista.requisitos?.toLocaleLowerCase('pt-BR') ?? '';
+    if (/\bsomente\s+(?:para\s+)?moças\b/.test(requirements)) sexoVaga = 'mocas';
+    else if (/\bsomente\s+(?:para\s+)?rapazes\b/.test(requirements)) sexoVaga = 'rapazes';
+  }
+  return {
+    id: entrevista.id,
+    clienteId: '',
+    empresaNome: '',
+    quantidadeVagas: entrevista.quantidadeVagas,
+    tipoVaga: entrevista.tipoVaga,
+    endereco: '',
+    bairro: entrevista.bairro,
+    cidade: entrevista.cidade,
+    cep: '',
+    tituloVaga: entrevista.tituloVaga,
+    sexoVaga: sexoVaga || undefined,
+    horarioTrabalho: entrevista.horarioTrabalho,
+    valorBolsa: entrevista.valorBolsa,
+    atividades: '',
+    requisitos: '',
+    status: entrevista.status,
+    dataEntrevista: entrevista.dataEntrevista,
+    horarioEntrevista: entrevista.horarioEntrevista,
+    createdAt: entrevista.createdAt,
+    updatedAt: entrevista.updatedAt,
+  };
+}
+
 function interviewMoment(entrevista: Entrevista): string | null {
   const date = entrevista.dataEntrevista?.trim();
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
@@ -13,8 +50,8 @@ function interviewMoment(entrevista: Entrevista): string | null {
   return `${date}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
-function nowInBrasilia(now: Date): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
+function brasiliaParts(now: Date) {
+  return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo',
     year: 'numeric',
     month: '2-digit',
@@ -23,8 +60,19 @@ function nowInBrasilia(now: Date): string {
     minute: '2-digit',
     hourCycle: 'h23',
   }).formatToParts(now);
+}
+
+function nowInBrasilia(now: Date): string {
+  const parts = brasiliaParts(now);
   const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
   return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}`;
+}
+
+/** YYYY-MM-DD in America/Sao_Paulo — for Firestore public vacancy range filters. */
+export function todayIsoInBrasilia(now = new Date()): string {
+  const parts = brasiliaParts(now);
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
 export function getAvailableVacancies(entrevistas: Entrevista[], now = new Date()): Entrevista[] {

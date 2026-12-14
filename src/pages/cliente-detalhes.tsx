@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type FocusEvent } from 'react';
 import toast from 'react-hot-toast';
+import { toastFirestoreQuota } from '../lib/firestoreErrors';
 import { useRouter } from 'next/router';
 import PainelHeader from '../components/PainelHeader';
 import { AnimatedModal } from '../components/AnimatedModal';
@@ -14,6 +15,7 @@ import {
 import { getSupabaseBrowserClient } from '../lib/supabaseClient';
 import { Cliente, ClienteFilial, Estagiario, EstagiarioWithCompanyEntry, FormaCaptacao, FORMA_CAPTACAO_OPTIONS, getFormaCaptacaoLabel, ReposicaoPendente } from '../types/firebase';
 import { useAuth } from '../hooks/useAuth';
+import { createSignedFormLink } from '../lib/formLinkClient';
 import { isPanelAdminEmail } from '../constants/admin';
 import { fisqalService } from '../services/fisqalService';
 import { fiscalSettingsService } from '../services/fiscalSettingsService';
@@ -753,8 +755,11 @@ export default function ClienteDetalhes() {
   const loadCliente = useCallback(async () => {
     try {
       setLoading(true);
-      const clientes = await clientesService.getAll();
-      const clienteEncontrado = clientes.find(c => c.id === id);
+      if (!id || typeof id !== 'string') {
+        router.push('/clientes');
+        return;
+      }
+      const clienteEncontrado = await clientesService.getById(id);
       
       if (clienteEncontrado) {
         setCliente(clienteEncontrado);
@@ -763,7 +768,10 @@ export default function ClienteDetalhes() {
       }
     } catch (error) {
       console.error('Erro ao carregar cliente:', error);
-      router.push('/clientes');
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar cliente.');
+        router.push('/clientes');
+      }
     } finally {
       setLoading(false);
     }
@@ -772,16 +780,16 @@ export default function ClienteDetalhes() {
   const loadEstagiarios = useCallback(async () => {
     try {
       setLoadingEstagiarios(true);
-      const estagiariosData = await estagiariosService.getAll();
-      setTodosEstagiarios(estagiariosData);
-      
-      // Buscar apenas os estagiários vinculados a este cliente
+      // Só vinculados nesta tela; getAll fica para o modal de vincular.
       if (id) {
         const estagiariosVinculados = await vinculacoesService.getEstagiariosVinculados(id as string);
         setEstagiarios(estagiariosVinculados);
       }
     } catch (error) {
       console.error('Erro ao carregar estagiários:', error);
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar estagiários.');
+      }
     } finally {
       setLoadingEstagiarios(false);
     }
@@ -865,6 +873,9 @@ export default function ClienteDetalhes() {
       }
     } catch (error) {
       console.error('Erro ao carregar mensalidades:', error);
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar mensalidades.');
+      }
     } finally {
       setLoadingMensalidades(false);
     }
@@ -1417,16 +1428,32 @@ export default function ClienteDetalhes() {
   };
   */
 
-  const handleVincular = () => {
-    // Filtrar estagiários que não estão vinculados a este cliente
-    const disponiveis = todosEstagiarios.filter(estagiario => 
-      estagiario.status === 'ativo' && 
-      !estagiarios.some(vinculado => vinculado.id === estagiario.id)
-    );
-    setEstagiariosDisponiveis(disponiveis);
-    setEstagiariosFiltrados(disponiveis);
-    setFiltroEstagiario('');
-    setShowVincularModal(true);
+  const handleVincular = async () => {
+    try {
+      setLoadingVincular(true);
+      let pool = todosEstagiarios;
+      if (pool.length === 0) {
+        pool = await estagiariosService.getAll();
+        setTodosEstagiarios(pool);
+      }
+      // Filtrar estagiários que não estão vinculados a este cliente
+      const disponiveis = pool.filter(
+        (estagiario) =>
+          estagiario.status === 'ativo' &&
+          !estagiarios.some((vinculado) => vinculado.id === estagiario.id)
+      );
+      setEstagiariosDisponiveis(disponiveis);
+      setEstagiariosFiltrados(disponiveis);
+      setFiltroEstagiario('');
+      setShowVincularModal(true);
+    } catch (error) {
+      console.error('Erro ao carregar estagiários para vínculo:', error);
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar estagiários.');
+      }
+    } finally {
+      setLoadingVincular(false);
+    }
   };
 
   const handleCadastrar = () => {
@@ -2015,7 +2042,9 @@ export default function ClienteDetalhes() {
       }
 
       setEstagiarios((prev) => prev.filter((item) => item.id !== estagiarioId));
-      const estagiarioDesvinculado = todosEstagiarios.find((item) => item.id === estagiarioId);
+      const estagiarioDesvinculado =
+        todosEstagiarios.find((item) => item.id === estagiarioId) ??
+        estagiarioParaDesvincular;
       if (estagiarioDesvinculado) {
         setEstagiariosDisponiveis((prev) => [...prev, estagiarioDesvinculado]);
         setEstagiariosFiltrados((prev) => [...prev, estagiarioDesvinculado]);
@@ -2837,22 +2866,26 @@ export default function ClienteDetalhes() {
           status: 'contrato_pendente',
         });
       }
-      const params = new URLSearchParams({
+      const signed = await createSignedFormLink({
+        typ: 'contrato',
         clienteId: clienteIdParam,
         estagiarioId,
+        ...(copyFormularioFilialId
+          ? { filialId: copyFormularioFilialId }
+          : {}),
       });
-      if (copyFormularioFilialId) {
-        params.set('filialId', copyFormularioFilialId);
-      }
-      const url = `${window.location.origin}/formulario-contrato-estagio?${params.toString()}`;
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(signed.url);
       toast.success(
         'Link copiado. Acompanhe em Entrevistas → Links de contrato.'
       );
       handleCloseCopyFormularioModal();
     } catch (error) {
       console.error(error);
-      toast.error('Erro ao gerar link do formulário.');
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao gerar link do formulário.'
+      );
     } finally {
       setLoadingCopyFormularioLink(false);
     }
@@ -2862,13 +2895,20 @@ export default function ClienteDetalhes() {
     const clienteIdParam =
       typeof id === 'string' ? id : Array.isArray(id) ? id[0] : '';
     if (!clienteIdParam || typeof window === 'undefined') return;
-    const url = `${window.location.origin}/aceite-termos?clienteId=${encodeURIComponent(clienteIdParam)}`;
     try {
-      await navigator.clipboard.writeText(url);
+      const signed = await createSignedFormLink({
+        typ: 'aceite',
+        clienteId: clienteIdParam,
+      });
+      await navigator.clipboard.writeText(signed.url);
       toast.success('Link de aceite copiado para a área de transferência.');
-    } catch {
-      toast.error('Não foi possível copiar automaticamente.');
-      toast(url, { duration: 10000 });
+    } catch (error) {
+      console.error(error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível gerar o link de aceite.'
+      );
     }
   };
 
@@ -3038,6 +3078,7 @@ export default function ClienteDetalhes() {
     const cid =
       typeof id === 'string' ? id : Array.isArray(id) ? id[0] : '';
     if (!cid || !estagiario.id) return;
+    // Panel session can open without signed token (Rules allow panel get).
     void router.push(
       `/formulario-contrato-estagio?clienteId=${encodeURIComponent(cid)}&estagiarioId=${encodeURIComponent(estagiario.id)}`
     );
@@ -3967,7 +4008,7 @@ export default function ClienteDetalhes() {
                         Copiar link do formulário
                       </button>
                       <button
-                        onClick={handleVincular}
+                        onClick={() => void handleVincular()}
                         className="bg-green-600 dark:bg-green-700 hover:bg-green-700 dark:hover:bg-green-600 text-white font-medium py-2 px-4 rounded-lg transition-colors"
                       >
                         Vincular existente

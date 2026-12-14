@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import { auth } from '../lib/firebase';
+import { setFirestoreCacheAuthUid } from '../lib/firestoreReadGate';
 import { authService } from '../services/firebase';
 
 const TOKEN_REFRESH_MS = 30 * 60 * 1000;
@@ -56,7 +57,9 @@ export function useAuth() {
 
     const syncFromFirebase = () => {
       if (!active) return;
-      setUser(auth.currentUser);
+      const current = auth.currentUser;
+      setFirestoreCacheAuthUid(current?.uid ?? null);
+      setUser(current);
       setLoading(false);
     };
 

@@ -6,6 +6,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { assertPanelUser } from '../lib/panelAuth';
 import { FiscalAmbiente, FiscalSettings } from '../types/fisqal';
 import {
   DEFAULT_NFSE_CODIGO_NBS,
@@ -57,7 +58,9 @@ function mapDoc(data: Record<string, unknown>): FiscalSettings {
     ).slice(0, 9) || DEFAULT_SETTINGS.defaultCodigoNbs,
     opSimpNac: String(data.opSimpNac ?? DEFAULT_SETTINGS.opSimpNac),
     regApTribSN: String(data.regApTribSN ?? DEFAULT_SETTINGS.regApTribSN),
-    serieDps: String(data.serieDps ?? DEFAULT_SETTINGS.serieDps),
+    serieDps: normalizeSerieDpsForApi(
+      String(data.serieDps ?? DEFAULT_SETTINGS.serieDps)
+    ),
     nextNumeroDps: Number(data.nextNumeroDps ?? DEFAULT_SETTINGS.nextNumeroDps),
     fiscalAmbiente: (data.fiscalAmbiente as FiscalAmbiente) ?? 'producao',
     updatedAt,
@@ -68,6 +71,16 @@ export function onlyDigits(value: string): string {
   return value.replace(/\D/g, '');
 }
 
+/** Série válida para emissão via API/webservice (aplicativo próprio): 1–49999. */
+export function normalizeSerieDpsForApi(serieDps: string): string {
+  const digits = onlyDigits(serieDps);
+  const n = Number.parseInt(digits || '0', 10);
+  if (!Number.isFinite(n) || n < 1 || n > 49999) {
+    return DEFAULT_SETTINGS.serieDps;
+  }
+  return String(n);
+}
+
 export function buildIdDps(
   codigoMunicipioEmissor: string,
   cnpjPrestador: string,
@@ -75,14 +88,16 @@ export function buildIdDps(
   numeroDps: number
 ): string {
   const municipio = onlyDigits(codigoMunicipioEmissor).padStart(7, '0');
+  const tipoInscricao = '2';
   const cnpj = onlyDigits(cnpjPrestador).padStart(14, '0');
-  const serie = onlyDigits(serieDps).padStart(3, '0');
-  const numero = String(numeroDps).padStart(11, '0');
-  return `DPS${municipio}${cnpj}${serie}${numero}`;
+  const serie = normalizeSerieDpsForApi(serieDps).padStart(5, '0');
+  const numero = String(numeroDps).padStart(15, '0');
+  return `DPS${municipio}${tipoInscricao}${cnpj}${serie}${numero}`;
 }
 
 export const fiscalSettingsService = {
   async get(): Promise<FiscalSettings> {
+    assertPanelUser();
     const ref = doc(db, 'fiscalSettings', SETTINGS_DOC_ID);
     const snap = await getDoc(ref);
     if (!snap.exists()) {
@@ -113,7 +128,7 @@ export const fiscalSettingsService = {
         defaultCodigoNbs: onlyDigits(data.defaultCodigoNbs).slice(0, 9),
         opSimpNac: data.opSimpNac.trim(),
         regApTribSN: data.regApTribSN.trim(),
-        serieDps: data.serieDps.trim(),
+        serieDps: normalizeSerieDpsForApi(data.serieDps),
         nextNumeroDps: data.nextNumeroDps ?? current.nextNumeroDps,
         fiscalAmbiente: data.fiscalAmbiente,
         updatedAt: Timestamp.now(),
@@ -128,6 +143,7 @@ export const fiscalSettingsService = {
     idDps: string;
     settings: FiscalSettings;
   }> {
+    assertPanelUser();
     const ref = doc(db, 'fiscalSettings', SETTINGS_DOC_ID);
     return runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);
@@ -139,12 +155,13 @@ export const fiscalSettingsService = {
             updatedAt: new Date(),
           };
 
+      const serieDps = normalizeSerieDpsForApi(data.serieDps);
       const numero = data.nextNumeroDps;
       const numeroDps = String(numero);
       const idDps = buildIdDps(
         data.codigoMunicipioEmissor,
         data.cnpjPrestador,
-        data.serieDps,
+        serieDps,
         numero
       );
 
@@ -160,7 +177,7 @@ export const fiscalSettingsService = {
           defaultCodigoNbs: data.defaultCodigoNbs,
           opSimpNac: data.opSimpNac,
           regApTribSN: data.regApTribSN,
-          serieDps: data.serieDps,
+          serieDps,
           nextNumeroDps: numero + 1,
           fiscalAmbiente: data.fiscalAmbiente,
           inscricaoMunicipalPrestador: data.inscricaoMunicipalPrestador ?? null,
@@ -171,9 +188,9 @@ export const fiscalSettingsService = {
 
       return {
         numeroDps,
-        serieDps: data.serieDps,
+        serieDps,
         idDps,
-        settings: { ...data, nextNumeroDps: numero + 1 },
+        settings: { ...data, serieDps, nextNumeroDps: numero + 1 },
       };
     });
   },

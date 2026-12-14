@@ -27,8 +27,8 @@ export default function RedefinirSenha() {
       setError('Link inválido ou incompleto. Solicite um novo e-mail.');
       return;
     }
-    if (password.length < 6) {
-      setError('A senha deve ter pelo menos 6 caracteres.');
+    if (password.length < 8) {
+      setError('A senha deve ter pelo menos 8 caracteres.');
       return;
     }
     if (password !== confirmPassword) {
@@ -49,7 +49,7 @@ export default function RedefinirSenha() {
       } else if (code === 'auth/invalid-action-code') {
         setError('Este link é inválido ou já foi usado. Solicite um novo e-mail.');
       } else if (code === 'auth/weak-password') {
-        setError('Escolha uma senha com pelo menos 6 caracteres.');
+        setError('Escolha uma senha com pelo menos 8 caracteres.');
       } else {
         setError('Não foi possível redefinir a senha. Tente novamente.');
       }
@@ -127,10 +127,10 @@ export default function RedefinirSenha() {
                         required
                         type={showPassword ? 'text' : 'password'}
                         autoComplete="new-password"
-                        minLength={6}
+                        minLength={8}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Pelo menos 6 caracteres"
+                        placeholder="Pelo menos 8 caracteres"
                       />
                       <button
                         type="button"
@@ -149,7 +149,7 @@ export default function RedefinirSenha() {
                         required
                         type={showPassword ? 'text' : 'password'}
                         autoComplete="new-password"
-                        minLength={6}
+                        minLength={8}
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Digite a senha novamente"

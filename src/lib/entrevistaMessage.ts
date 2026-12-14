@@ -163,7 +163,18 @@ export function buildEntrevistaConfirmacaoMessage(entrevista: Entrevista): strin
   }
 
   const dataEntrevista = formatInterviewDate(entrevista.dataEntrevista);
-  const mapsLink = entrevista.googleMapsLink?.trim() || '';
+  // Only http(s) maps links — reject javascript: and other schemes in WhatsApp text.
+  const mapsLink = (() => {
+    try {
+      const raw = entrevista.googleMapsLink?.trim() || '';
+      if (!raw) return '';
+      const url = new URL(raw);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+      return url.toString();
+    } catch {
+      return '';
+    }
+  })();
 
   const parts = [
     '📢 ENTREVISTA CONFIRMADA! ✅',

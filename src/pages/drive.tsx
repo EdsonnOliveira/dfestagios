@@ -12,6 +12,7 @@ import {
 } from '../services/driveStorageService';
 import { estagiariosService } from '../services/firebase';
 import { getSupabaseBrowserClient } from '../lib/supabaseClient';
+import { toastFirestoreQuota } from '../lib/firestoreErrors';
 
 const CATEGORY_LABELS: Record<DriveCategory, string> = {
   contrato: 'Contrato',
@@ -95,8 +96,8 @@ export default function Drive() {
           const p = e.contratoPdfDrivePath?.trim();
           if (p && e.nome?.trim()) names[p] = e.nome.trim();
         }
-      } catch {
-        void 0;
+      } catch (namesError) {
+        toastFirestoreQuota(namesError);
       }
       setInternNameByPath(names);
       setFiles(list);

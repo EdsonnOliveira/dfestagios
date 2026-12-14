@@ -1,0 +1,179 @@
+rules_version = '2';
+
+/**
+ * Deploy: firebase deploy --only firestore:rules
+ *
+ * Roles (Firebase Auth email):
+ * - Panel: only PANEL_ADMIN_EMAIL (any other Auth user ≠ painel)
+ * - Student: signed-in sha256(cpf)@alunos.df-estagios.invalid (64 hex local-part)
+ * - Public/anon: active forms read; vacancies/contracts/responses via /api/*
+ */
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function authEmail() {
+      return request.auth.token.email;
+    }
+
+    function isStudent() {
+      return signedIn()
+        && authEmail() is string
+        && authEmail().matches('^[a-fA-F0-9]{64}@alunos\\.df-estagios\\.invalid$');
+    }
+
+    // Must match src/constants/admin.ts PANEL_ADMIN_EMAIL.
+    // Firebase Auth email/password is public — any non-student account must NOT get panel rules.
+    function isPanel() {
+      return signedIn()
+        && authEmail() is string
+        && authEmail() == 'contato.estagiosdf@gmail.com';
+    }
+
+    function ownsEstagiario() {
+      return isStudent()
+        && (
+          resource.data.authUid == request.auth.uid
+          || resource.id == request.auth.uid
+        );
+    }
+
+    function studentOwnsEstagiarioDoc(estagiarioId) {
+      return isStudent()
+        && (
+          estagiarioId == request.auth.uid
+          || get(/databases/$(database)/documents/estagiarios/$(estagiarioId))
+              .data.authUid == request.auth.uid
+        );
+    }
+
+    match /mensalidades/{id} {
+      allow read, write: if isPanel();
+    }
+
+    match /nfseEmissions/{id} {
+      allow read, write: if isPanel();
+    }
+
+    match /fiscalSettings/{id} {
+      allow read, write: if isPanel();
+    }
+
+    match /grupos/{id} {
+      allow read: if true;
+      allow create, update, delete: if isPanel();
+    }
+
+    match /forms/{id} {
+      // Public may only load active forms (inactive stay panel-only).
+      allow get, list: if isPanel() || resource.data.isActive == true;
+      allow create, update, delete: if isPanel();
+    }
+
+    match /formResponses/{id} {
+      // Creates only via /api/forms/submit (Admin + rate-limit).
+      allow create: if false;
+      allow read, update, delete: if isPanel();
+    }
+
+    match /entrevistas/{id} {
+      // Public vacancies and student interview details go through Admin APIs
+      // (/api/public/vacancies, /api/student/interviews) — no client IDOR.
+      allow get, list: if isPanel();
+      allow create, update, delete: if isPanel();
+    }
+
+    match /clientes/{id} {
+      // Students load company DTOs via /api/student/companies (Admin).
+      allow get: if isPanel();
+      allow list: if isPanel();
+      allow create, update, delete: if isPanel();
+    }
+
+    match /estagiarios/{id} {
+      allow get: if isPanel() || ownsEstagiario();
+      allow list: if isPanel()
+        || (isStudent() && resource.data.authUid == request.auth.uid);
+      // Registration/create goes through /api/student/sync-profile (Admin).
+      allow create: if isPanel();
+      allow update: if isPanel()
+        || (
+          ownsEstagiario()
+          && request.resource.data.authUid == resource.data.authUid
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly([
+              'nome',
+              'nomeSocial',
+              'sexo',
+              'telefone1',
+              'telefone2',
+              'dataNascimento',
+              'email',
+              'cep',
+              'endereco',
+              'complemento',
+              'bairro',
+              'cidade',
+              'uf',
+              'grauInstrucao',
+              'anoEscolar',
+              'curso',
+              'periodoCurso',
+              'matricula',
+              'horarioDisponivel',
+              'horarioEstudo',
+              'ingles',
+              'frances',
+              'espanhol',
+              'informatica',
+              'aperfeicoamento',
+              'outrosCursos',
+              'experiencias',
+              'curriculoStoragePath',
+              'curriculoNome',
+              'updatedAt',
+              'orgaoEmissor'
+            ])
+          && (
+            !('curriculoStoragePath' in request.resource.data.diff(resource.data).affectedKeys())
+            || (
+              request.resource.data.curriculoStoragePath is string
+              && request.resource.data.curriculoStoragePath.matches(
+                'curriculos/' + request.auth.uid + '/.*'
+              )
+            )
+          )
+        );
+      allow delete: if isPanel();
+    }
+
+    match /vinculacoes/{id} {
+      allow read: if isPanel()
+        || studentOwnsEstagiarioDoc(resource.data.estagiarioId);
+      allow create, update, delete: if isPanel();
+    }
+
+    match /entrevistaCandidatos/{id} {
+      allow read: if isPanel()
+        || studentOwnsEstagiarioDoc(resource.data.estagiarioId);
+      allow create, update, delete: if isPanel();
+    }
+
+    match /clienteContratoLinks/{id} {
+      allow read, write: if isPanel();
+    }
+
+    match /relatorioAdministrativoEventos/{id} {
+      allow read: if isPanel()
+        || studentOwnsEstagiarioDoc(resource.data.estagiarioId);
+      allow create, update, delete: if isPanel();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

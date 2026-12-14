@@ -72,10 +72,13 @@ export default function EscritoriosPage() {
   const loadForm = useCallback(async () => {
     try {
       setLoading(true);
-      const ensured = await formsService.ensureEscritoriosForm();
-      setForm(ensured);
+      const existing = await formsService.getBySlug('escritorios');
+      if (!existing) {
+        throw new Error('Formulário indisponível.');
+      }
+      setForm(existing);
       const initial: Record<string, string> = {};
-      ensured.fields.forEach((field) => {
+      existing.fields.forEach((field) => {
         initial[field.name] = '';
       });
       setAnswers(initial);

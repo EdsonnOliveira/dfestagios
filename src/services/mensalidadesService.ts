@@ -1,6 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { collection, addDoc, updateDoc, deleteDoc, doc, getDocs, getDoc, query, where, Timestamp } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import {
+  FIRESTORE_CACHE_KEYS,
+  gatedRead,
+  getCachedCollection,
+  invalidateCollection,
+} from '../lib/firestoreReadGate';
+import { assertPanelUser } from '../lib/panelAuth';
 
 export interface Mensalidade {
   id: string;
@@ -22,6 +29,7 @@ export interface Mensalidade {
 export const mensalidadesService = {
   // Criar nova mensalidade
   async create(mensalidade: Omit<Mensalidade, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> {
+    assertPanelUser();
     try {
       const docRef = await addDoc(collection(db, 'mensalidades'), {
         ...mensalidade,
@@ -33,6 +41,7 @@ export const mensalidadesService = {
         createdAt: Timestamp.now(),
         updatedAt: Timestamp.now(),
       });
+      invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
       return docRef.id;
     } catch (error) {
       console.error('Erro ao criar mensalidade:', error);
@@ -42,36 +51,39 @@ export const mensalidadesService = {
 
   // Buscar todas as mensalidades
   async getAll(): Promise<Mensalidade[]> {
+    assertPanelUser();
     try {
-      const querySnapshot = await getDocs(collection(db, 'mensalidades'));
-      
-      const mensalidades = querySnapshot.docs.map(doc => {
-        const data = doc.data();
-        return {
-          id: doc.id,
-          clienteId: data.clienteId,
-          clienteNome: data.clienteNome,
-          dataVencimento: data.dataVencimento.toDate(),
-          valor: data.valor,
-          status: data.status,
-          dataPagamento: data.dataPagamento ? data.dataPagamento.toDate() : undefined,
-          formaPagamento: data.formaPagamento ?? undefined,
-          observacoes: data.observacoes,
-          multaPercentual: data.multaPercentual ?? undefined,
-          numeroParcela: data.numeroParcela ?? undefined,
-          totalParcelas: data.totalParcelas ?? undefined,
-          createdAt: data.createdAt.toDate(),
-          updatedAt: data.updatedAt.toDate(),
-        };
-      });
+      return await getCachedCollection(FIRESTORE_CACHE_KEYS.mensalidades, async () => {
+        const querySnapshot = await getDocs(collection(db, 'mensalidades'));
 
-      // Ordenar localmente por data de vencimento
-      return mensalidades.sort((a, b) => {
-        const dateA = a.dataVencimento instanceof Date ? a.dataVencimento : 
-                     (typeof a.dataVencimento === 'string' ? new Date(a.dataVencimento) :  (a.dataVencimento as any).toDate());
-        const dateB = b.dataVencimento instanceof Date ? b.dataVencimento : 
-                     (typeof b.dataVencimento === 'string' ? new Date(b.dataVencimento) :  (b.dataVencimento as any).toDate());
-        return dateA.getTime() - dateB.getTime();
+        const mensalidades = querySnapshot.docs.map((docSnap) => {
+          const data = docSnap.data();
+          return {
+            id: docSnap.id,
+            clienteId: data.clienteId,
+            clienteNome: data.clienteNome,
+            dataVencimento: data.dataVencimento.toDate(),
+            valor: data.valor,
+            status: data.status,
+            dataPagamento: data.dataPagamento ? data.dataPagamento.toDate() : undefined,
+            formaPagamento: data.formaPagamento ?? undefined,
+            observacoes: data.observacoes,
+            multaPercentual: data.multaPercentual ?? undefined,
+            numeroParcela: data.numeroParcela ?? undefined,
+            totalParcelas: data.totalParcelas ?? undefined,
+            createdAt: data.createdAt.toDate(),
+            updatedAt: data.updatedAt.toDate(),
+          };
+        });
+
+        // Ordenar localmente por data de vencimento
+        return mensalidades.sort((a, b) => {
+          const dateA = a.dataVencimento instanceof Date ? a.dataVencimento :
+                       (typeof a.dataVencimento === 'string' ? new Date(a.dataVencimento) :  (a.dataVencimento as any).toDate());
+          const dateB = b.dataVencimento instanceof Date ? b.dataVencimento :
+                       (typeof b.dataVencimento === 'string' ? new Date(b.dataVencimento) :  (b.dataVencimento as any).toDate());
+          return dateA.getTime() - dateB.getTime();
+        });
       });
     } catch (error) {
       console.error('Erro ao buscar mensalidades:', error);
@@ -81,41 +93,44 @@ export const mensalidadesService = {
 
   // Buscar mensalidades por cliente
   async getByCliente(clienteId: string): Promise<Mensalidade[]> {
+    assertPanelUser();
     try {
-      const q = query(
-        collection(db, 'mensalidades'),
-        where('clienteId', '==', clienteId)
-      );
-      
-      const querySnapshot = await getDocs(q);
-      
-      const mensalidades = querySnapshot.docs.map(doc => {
-        const data = doc.data();
-        return {
-          id: doc.id,
-          clienteId: data.clienteId,
-          clienteNome: data.clienteNome,
-          dataVencimento: data.dataVencimento.toDate(),
-          valor: data.valor,
-          status: data.status,
-          dataPagamento: data.dataPagamento ? data.dataPagamento.toDate() : undefined,
-          formaPagamento: data.formaPagamento ?? undefined,
-          observacoes: data.observacoes,
-          multaPercentual: data.multaPercentual ?? undefined,
-          numeroParcela: data.numeroParcela ?? undefined,
-          totalParcelas: data.totalParcelas ?? undefined,
-          createdAt: data.createdAt.toDate(),
-          updatedAt: data.updatedAt.toDate(),
-        };
-      });
+      return await gatedRead(`mensalidades:cliente:${clienteId}`, async () => {
+        const q = query(
+          collection(db, 'mensalidades'),
+          where('clienteId', '==', clienteId)
+        );
 
-      // Ordenar localmente por data de vencimento
-      return mensalidades.sort((a, b) => {
-        const dateA = a.dataVencimento instanceof Date ? a.dataVencimento : 
-                     (typeof a.dataVencimento === 'string' ? new Date(a.dataVencimento) :  (a.dataVencimento as any).toDate());
-        const dateB = b.dataVencimento instanceof Date ? b.dataVencimento : 
-                     (typeof b.dataVencimento === 'string' ? new Date(b.dataVencimento) :  (b.dataVencimento as any).toDate());
-        return dateA.getTime() - dateB.getTime();
+        const querySnapshot = await getDocs(q);
+
+        const mensalidades = querySnapshot.docs.map((docSnap) => {
+          const data = docSnap.data();
+          return {
+            id: docSnap.id,
+            clienteId: data.clienteId,
+            clienteNome: data.clienteNome,
+            dataVencimento: data.dataVencimento.toDate(),
+            valor: data.valor,
+            status: data.status,
+            dataPagamento: data.dataPagamento ? data.dataPagamento.toDate() : undefined,
+            formaPagamento: data.formaPagamento ?? undefined,
+            observacoes: data.observacoes,
+            multaPercentual: data.multaPercentual ?? undefined,
+            numeroParcela: data.numeroParcela ?? undefined,
+            totalParcelas: data.totalParcelas ?? undefined,
+            createdAt: data.createdAt.toDate(),
+            updatedAt: data.updatedAt.toDate(),
+          };
+        });
+
+        // Ordenar localmente por data de vencimento
+        return mensalidades.sort((a, b) => {
+          const dateA = a.dataVencimento instanceof Date ? a.dataVencimento :
+                       (typeof a.dataVencimento === 'string' ? new Date(a.dataVencimento) :  (a.dataVencimento as any).toDate());
+          const dateB = b.dataVencimento instanceof Date ? b.dataVencimento :
+                       (typeof b.dataVencimento === 'string' ? new Date(b.dataVencimento) :  (b.dataVencimento as any).toDate());
+          return dateA.getTime() - dateB.getTime();
+        });
       });
     } catch (error) {
       console.error('Erro ao buscar mensalidades do cliente:', error);
@@ -125,6 +140,7 @@ export const mensalidadesService = {
 
   // Buscar mensalidades por status
   async getByStatus(status: 'pago' | 'vencido' | 'aberto'): Promise<Mensalidade[]> {
+    assertPanelUser();
     try {
       const q = query(
         collection(db, 'mensalidades'),
@@ -169,6 +185,7 @@ export const mensalidadesService = {
 
   // Atualizar mensalidade
   async update(id: string, updates: Partial<Mensalidade>): Promise<void> {
+    assertPanelUser();
     try {
       const mensalidadeRef = doc(db, 'mensalidades', id);
       const updateData: Partial<Mensalidade> = {
@@ -185,6 +202,7 @@ export const mensalidadesService = {
       }
 
       await updateDoc(mensalidadeRef, updateData);
+      invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
     } catch (error) {
       console.error('Erro ao atualizar mensalidade:', error);
       throw error;
@@ -193,6 +211,7 @@ export const mensalidadesService = {
 
   // Marcar como pago
   async marcarComoPago(id: string, dataPagamento?: Date, formaPagamento?: 'pix' | 'boleto'): Promise<void> {
+    assertPanelUser();
     try {
       const mensalidadeRef = doc(db, 'mensalidades', id);
       const updateData: any = {
@@ -206,6 +225,7 @@ export const mensalidadesService = {
       }
 
       await updateDoc(mensalidadeRef, updateData);
+      invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
     } catch (error) {
       console.error('Erro ao marcar mensalidade como paga:', error);
       throw error;
@@ -214,6 +234,7 @@ export const mensalidadesService = {
 
   // Marcar como não pago
   async marcarComoNaoPago(id: string): Promise<void> {
+    assertPanelUser();
     try {
       const mensalidadeRef = doc(db, 'mensalidades', id);
       const snap = await getDoc(mensalidadeRef);
@@ -234,6 +255,7 @@ export const mensalidadesService = {
         dataPagamento: null,
         updatedAt: Timestamp.now(),
       });
+      invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
     } catch (error) {
       console.error('Erro ao marcar mensalidade como não pago:', error);
       throw error;
@@ -242,8 +264,10 @@ export const mensalidadesService = {
 
   // Deletar mensalidade
   async delete(id: string): Promise<void> {
+    assertPanelUser();
     try {
       await deleteDoc(doc(db, 'mensalidades', id));
+      invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
     } catch (error) {
       console.error('Erro ao deletar mensalidade:', error);
       throw error;
@@ -252,6 +276,7 @@ export const mensalidadesService = {
 
   // Excluir todas as mensalidades abertas de um cliente
   async deleteMensalidadesAbertasByCliente(clienteId: string): Promise<void> {
+    assertPanelUser();
     try {
       // Buscar todas as mensalidades abertas do cliente
       const q = query(
@@ -263,8 +288,9 @@ export const mensalidadesService = {
       const querySnapshot = await getDocs(q);
       
       // Excluir cada mensalidade aberta
-      const deletePromises = querySnapshot.docs.map(doc => deleteDoc(doc.ref));
+      const deletePromises = querySnapshot.docs.map(docSnap => deleteDoc(docSnap.ref));
       await Promise.all(deletePromises);
+      invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
       
       console.log(`Excluídas ${querySnapshot.docs.length} mensalidades abertas do cliente ${clienteId}`);
     } catch (error) {
@@ -318,6 +344,7 @@ export const mensalidadesService = {
       for (const item of batch) {
         await addDoc(collection(db, 'mensalidades'), item.data);
       }
+      invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
     } catch (error) {
       console.error('Erro ao gerar mensalidades para cliente:', error);
       throw error;

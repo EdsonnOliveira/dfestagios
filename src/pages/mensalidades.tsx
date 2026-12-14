@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import toast from 'react-hot-toast';
+import { toastFirestoreQuota } from '../lib/firestoreErrors';
 import PainelHeader from '../components/PainelHeader';
 import { AnimatedModal } from '../components/AnimatedModal';
 import ProtectedRoute from '../components/ProtectedRoute';
@@ -395,6 +396,9 @@ export default function Mensalidades() {
       }
     } catch (error) {
       console.error('Erro ao carregar mensalidades:', error);
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar mensalidades.');
+      }
     } finally {
       setLoading(false);
     }
@@ -406,6 +410,9 @@ export default function Mensalidades() {
       setClientes(data);
     } catch (error) {
       console.error('Erro ao carregar clientes:', error);
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar clientes.');
+      }
     }
   };
 

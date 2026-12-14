@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
+import { toastFirestoreQuota } from '../lib/firestoreErrors';
 import PainelHeader from '../components/PainelHeader';
 import ProtectedRoute from '../components/ProtectedRoute';
 import AdminRoute from '../components/AdminRoute';
@@ -92,9 +93,11 @@ export default function Configuracoes() {
       const list = await fisqalService.listCertificates(data.companyId.trim());
       setCertificates(list);
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Erro ao listar certificados';
-      toast.error(message);
+      if (!toastFirestoreQuota(error)) {
+        const message =
+          error instanceof Error ? error.message : 'Erro ao listar certificados';
+        toast.error(message);
+      }
     } finally {
       setLoadingCertificates(false);
     }
@@ -127,9 +130,11 @@ export default function Configuracoes() {
           await Promise.all([loadCertificates(), loadServiceStatus()]);
         }
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : 'Erro ao carregar configurações';
-        toast.error(message);
+        if (!toastFirestoreQuota(error)) {
+          const message =
+            error instanceof Error ? error.message : 'Erro ao carregar configurações';
+          toast.error(message);
+        }
       } finally {
         setLoading(false);
       }
@@ -419,11 +424,17 @@ export default function Configuracoes() {
                         onChange={(e) =>
                           setFormSettings((prev) => ({
                             ...prev,
-                            serieDps: e.target.value,
+                            serieDps: e.target.value.replace(/\D/g, '').slice(0, 5),
                           }))
                         }
+                        inputMode="numeric"
+                        placeholder="900"
                         className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-slate-700 text-gray-900 dark:text-gray-100"
                       />
+                      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        Para emissão pela API (Fisqal), use série entre 1 e 49999 (ex.: 900).
+                        Não use 70000–79999: essa faixa é só do Portal Nacional (Emissor Web).
+                      </p>
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">

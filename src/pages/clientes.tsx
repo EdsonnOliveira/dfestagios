@@ -19,6 +19,8 @@ import {
   getMensalidadeQuadroDivergencia,
   shouldValidateMensalidadeQuadro,
 } from '../lib/mensalidadeQuadro';
+import { toastFirestoreQuota } from '../lib/firestoreErrors';
+import toast from 'react-hot-toast';
 
 const emptyFilialForm = {
   cnpj: '',
@@ -503,6 +505,9 @@ export default function Clientes() {
       );
     } catch (error) {
       console.error('Erro ao carregar clientes:', error);
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar clientes.');
+      }
     } finally {
       setLoading(false);
     }

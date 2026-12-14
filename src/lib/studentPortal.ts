@@ -1,8 +1,95 @@
 import type { Cliente, Entrevista, EntrevistaCandidato, Estagiario, RelatorioAdministrativoEvento, VinculacaoEstagiario } from '../types/firebase';
 
+/** Minimal company fields for the student portal (no billing / fichas / filiais). */
+export type StudentCompany = Pick<
+  Cliente,
+  'id' | 'cnpj' | 'razaoSocial' | 'nomeFantasia' | 'responsavel'
+>;
+
+export function toStudentCompany(cliente: Cliente): StudentCompany {
+  return {
+    id: cliente.id,
+    cnpj: cliente.cnpj,
+    razaoSocial: cliente.razaoSocial,
+    nomeFantasia: cliente.nomeFantasia,
+    responsavel: cliente.responsavel,
+  };
+}
+
+/** Interview fields needed for confirmation UI — drops free-text marketing noise. */
+export function toStudentInterviewView(entrevista: Entrevista): Entrevista {
+  return {
+    id: entrevista.id,
+    clienteId: '',
+    empresaNome: entrevista.empresaNome,
+    quantidadeVagas: entrevista.quantidadeVagas,
+    tipoVaga: entrevista.tipoVaga,
+    endereco: entrevista.endereco,
+    bairro: entrevista.bairro,
+    cidade: entrevista.cidade,
+    cep: entrevista.cep,
+    tituloVaga: entrevista.tituloVaga,
+    sexoVaga: entrevista.sexoVaga,
+    horarioTrabalho: entrevista.horarioTrabalho,
+    valorBolsa: entrevista.valorBolsa,
+    beneficios: entrevista.beneficios,
+    // Omit long free-text from student memory; keep maps for confirmation text.
+    atividades: '',
+    requisitos: '',
+    status: entrevista.status,
+    dataEntrevista: entrevista.dataEntrevista,
+    horarioEntrevista: entrevista.horarioEntrevista,
+    tipoEntrevista: entrevista.tipoEntrevista,
+    responsavelEntrevista: entrevista.responsavelEntrevista,
+    // Omit googleMapsLink from student API memory (not shown; avoids shipping raw URLs).
+    createdAt: entrevista.createdAt,
+    updatedAt: entrevista.updatedAt,
+  };
+}
+
+/** Strip billing and administrative arrays before holding a client in public form memory. */
+export function toPublicClientView(cliente: Cliente): Cliente {
+  return {
+    id: cliente.id,
+    cnpj: cliente.cnpj,
+    razaoSocial: cliente.razaoSocial,
+    nomeFantasia: cliente.nomeFantasia,
+    telefone: cliente.telefone,
+    email: cliente.email,
+    cidade: cliente.cidade,
+    bairro: cliente.bairro,
+    cep: cliente.cep,
+    responsavel: cliente.responsavel,
+    endereco: cliente.endereco,
+    uf: cliente.uf,
+    responsavelCargo: cliente.responsavelCargo,
+    dataVencimento: '',
+    valor: '',
+    status: cliente.status,
+    filiais: (cliente.filiais ?? []).map((filial) => ({
+      id: filial.id,
+      cnpj: filial.cnpj,
+      razaoSocial: filial.razaoSocial,
+      nomeFantasia: filial.nomeFantasia,
+      telefone: filial.telefone,
+      email: filial.email,
+      cidade: filial.cidade,
+      bairro: filial.bairro,
+      cep: filial.cep,
+      endereco: filial.endereco,
+      uf: filial.uf,
+      responsavel: filial.responsavel,
+      responsavelCargo: filial.responsavelCargo,
+    })),
+    termosAceite: cliente.termosAceite,
+    createdAt: cliente.createdAt,
+    updatedAt: cliente.updatedAt,
+  };
+}
+
 export type StudentInternship = {
   id: string;
-  client: Cliente | null;
+  client: StudentCompany | null;
   startDate: string;
   endDate: string | null;
   active: boolean;
@@ -63,7 +150,7 @@ export function buildStudentInternships(
   profile: Estagiario,
   links: VinculacaoEstagiario[],
   events: RelatorioAdministrativoEvento[],
-  clients: Cliente[],
+  clients: StudentCompany[],
   now = new Date()
 ): StudentInternship[] {
   const clientsById = new Map(clients.map((client) => [client.id, client]));
@@ -124,16 +211,24 @@ export function parseInterviewMoment(interview: Entrevista): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function buildStudentInterviews(candidates: EntrevistaCandidato[], interviews: Entrevista[], phone: string, now = new Date()): StudentInterview[] {
+export function buildStudentInterviews(
+  candidates: EntrevistaCandidato[],
+  interviews: Entrevista[],
+  ownedEstagiarioIds: string[],
+  now = new Date()
+): StudentInterview[] {
+  const owned = new Set(ownedEstagiarioIds.filter(Boolean));
   const byId = new Map(interviews.map((interview) => [interview.id, interview]));
   return candidates
-    .filter((candidate) => normalizePhone(candidate.telefone) === normalizePhone(phone))
+    .filter((candidate) => Boolean(candidate.estagiarioId && owned.has(candidate.estagiarioId)))
     .map((candidate) => {
       const interview = byId.get(candidate.entrevistaId);
       if (!interview) return null;
       const moment = parseInterviewMoment(interview);
       return {
-        candidate, interview, moment,
+        candidate,
+        interview,
+        moment,
         past: interview.status !== 'agendada' || (moment !== null && moment <= now),
         daysRemaining: moment ? Math.max(0, Math.ceil((moment.getTime() - now.getTime()) / 86_400_000)) : null,
       };

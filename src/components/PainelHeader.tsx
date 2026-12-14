@@ -2,6 +2,7 @@ import Image from 'next/image';
 import { useRouter } from 'next/router';
 import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
+import { toastFirestoreQuota } from '../lib/firestoreErrors';
 import { useTheme } from '../hooks/useTheme';
 import { useAuth } from '../hooks/useAuth';
 import {
@@ -97,7 +98,10 @@ export default function PainelHeader() {
         setContractAlerts(list);
       } catch (err) {
         console.error(err);
-        if (!cancelled) setContractAlerts([]);
+        if (!cancelled) {
+          setContractAlerts([]);
+          toastFirestoreQuota(err);
+        }
       }
     })();
     return () => {

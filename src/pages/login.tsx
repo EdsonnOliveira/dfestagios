@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
+import { isPanelAdminEmail } from '../constants/admin';
 import { useAuth } from '../hooks/useAuth';
+import { auth } from '../lib/firebase';
 import { isStudentAccountEmail } from '../lib/studentAuth';
 import { authService } from '../services/firebase';
 
@@ -17,9 +19,17 @@ export default function Login() {
 
   useEffect(() => {
     if (authLoading || !user) return;
-    void router.replace(
-      isStudentAccountEmail(user.email) ? '/area-estudante' : '/painel'
-    );
+    if (isPanelAdminEmail(user.email)) {
+      void router.replace('/painel');
+      return;
+    }
+    if (isStudentAccountEmail(user.email)) {
+      void router.replace('/area-estudante');
+      return;
+    }
+    void auth.signOut().finally(() => {
+      void router.replace('/login');
+    });
   }, [authLoading, user, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -28,8 +38,17 @@ export default function Login() {
     setError('');
 
     try {
-      const user = await authService.signIn(email, senha, remember);
-      router.push(isStudentAccountEmail(user.email) ? '/area-estudante' : '/painel');
+      const signedIn = await authService.signIn(email, senha, remember);
+      if (isPanelAdminEmail(signedIn.email)) {
+        router.push('/painel');
+        return;
+      }
+      if (isStudentAccountEmail(signedIn.email)) {
+        router.push('/area-estudante');
+        return;
+      }
+      await auth.signOut();
+      setError('Acesso restrito ao painel administrativo.');
     } catch (error: unknown) {
       console.error('Erro no login:', error);
       if (error && typeof error === 'object' && 'code' in error) {

@@ -1,7 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { createHash, createSign, randomBytes } from 'crypto';
 import { normalizeCpf } from '../../lib/studentAuth';
-import { estagiariosService } from '../../services/firebase';
 
 const PROJECT_ID = 'estagiosdf-84d0a';
 const SITE_URL = 'https://www.estagiosdf.com.br';
@@ -128,7 +127,10 @@ function base64Url(input: Buffer | string): string {
     .replace(/=+$/g, '');
 }
 
-async function getGoogleAccessToken(sa: ServiceAccount): Promise<string> {
+async function getGoogleAccessToken(
+  sa: ServiceAccount,
+  scope = 'https://www.googleapis.com/auth/identitytoolkit'
+): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const claim = base64Url(
@@ -138,7 +140,7 @@ async function getGoogleAccessToken(sa: ServiceAccount): Promise<string> {
       aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
       iat: now,
       exp: now + 3600,
-      scope: 'https://www.googleapis.com/auth/identitytoolkit',
+      scope,
     })
   );
   const unsigned = `${header}.${claim}`;
@@ -285,6 +287,78 @@ function buildEmailHtml(params: { nome?: string; resetUrl: string }): string {
 const genericMessage =
   'Se encontrarmos uma conta com este CPF, enviaremos um e-mail com o link para redefinir a senha.';
 
+type StudentMatch = { email: string; nome: string; updatedAt: unknown };
+
+function firestoreString(field: unknown): string {
+  if (!field || typeof field !== 'object') return '';
+  const value = (field as { stringValue?: string }).stringValue;
+  return typeof value === 'string' ? value : '';
+}
+
+function firestoreUpdatedAt(fields: Record<string, unknown> | undefined): unknown {
+  const raw = fields?.updatedAt;
+  if (!raw || typeof raw !== 'object') return undefined;
+  const ts = (raw as { timestampValue?: string }).timestampValue;
+  return ts ? new Date(ts) : undefined;
+}
+
+/** Admin SDK–equivalent CPF lookup via Firestore REST (no client Firebase SDK). */
+async function findStudentsByCpfAdmin(
+  sa: ServiceAccount,
+  cpfDigits: string
+): Promise<StudentMatch[]> {
+  const accessToken = await getGoogleAccessToken(
+    sa,
+    'https://www.googleapis.com/auth/datastore'
+  );
+  const masked = cpfDigits.replace(
+    /^(\d{3})(\d{3})(\d{3})(\d{2})$/,
+    '$1.$2.$3-$4'
+  );
+  const results: StudentMatch[] = [];
+  for (const cpfValue of [cpfDigits, masked]) {
+    const res = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents:runQuery`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'estagiarios' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'cpf' },
+                op: 'EQUAL',
+                value: { stringValue: cpfValue },
+              },
+            },
+            limit: 10,
+          },
+        }),
+      }
+    );
+    if (!res.ok) throw new Error('firestore-query');
+    const rows = (await res.json()) as Array<{
+      document?: { fields?: Record<string, unknown> };
+    }>;
+    for (const row of rows) {
+      const fields = row.document?.fields;
+      if (!fields) continue;
+      const email = firestoreString(fields.email);
+      if (!isValidEmail(email)) continue;
+      results.push({
+        email,
+        nome: firestoreString(fields.nome),
+        updatedAt: firestoreUpdatedAt(fields),
+      });
+    }
+  }
+  return results;
+}
+
 export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse<ApiOk | ApiError>
@@ -318,13 +392,18 @@ export default async function handler(
   }
 
   try {
-    const matches = await estagiariosService.getByCpf(cpfDigits);
-    const student = [...matches]
-      .filter((item) => isValidEmail(String(item.email || '')))
-      .sort(
-        (a, b) => profileUpdatedTime(b.updatedAt) - profileUpdatedTime(a.updatedAt)
-      )[0];
-    if (!student?.email) {
+    const matches = await findStudentsByCpfAdmin(sa, cpfDigits);
+    const student = [...matches].sort(
+      (a, b) => profileUpdatedTime(b.updatedAt) - profileUpdatedTime(a.updatedAt)
+    )[0];
+    const destination = String(student?.email || '').trim().toLowerCase();
+    // Never send reset links to the synthetic Auth domain or the panel inbox.
+    if (
+      !destination ||
+      !isValidEmail(destination) ||
+      destination.endsWith(`@${STUDENT_AUTH_DOMAIN}`) ||
+      destination === PANEL_ADMIN_EMAIL
+    ) {
       return res.status(200).json({ ok: true, message: genericMessage });
     }
 
@@ -341,7 +420,7 @@ export default async function handler(
       },
       body: JSON.stringify({
         from: `${FROM_NAME} <${fromEmail}>`,
-        to: [student.email.trim().toLowerCase()],
+        to: [destination],
         subject: 'Redefinir senha — DF Estágios',
         html: buildEmailHtml({ nome: student.nome, resetUrl }),
         text: `Olá${student.nome ? `, ${student.nome}` : ''}!\n\nPara redefinir sua senha, abra este link:\n${resetUrl}\n\nSe você não pediu isso, ignore este e-mail.\n\nDF Estágios`,

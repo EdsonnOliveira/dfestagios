@@ -5,6 +5,10 @@ import PublicIcon from '../components/PublicIcon';
 import { fetchCepLookup } from '../services/viaCepService';
 import { registerStudent } from '../services/studentRegistrationService';
 import { normalizeCpf } from '../lib/studentAuth';
+import {
+  FIRESTORE_QUOTA_MESSAGE,
+  isFirestoreQuotaError,
+} from '../lib/firestoreErrors';
 import styles from '../styles/StudentRegistration.module.css';
 
 type EducationLevel = '' | 'fundamental' | 'medio' | 'superior' | 'tecnico' | 'eja' | 'nao_estudando';
@@ -43,13 +47,14 @@ function registrationError(error: unknown): string {
   if (code === 'auth/email-already-in-use' || code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
     return 'Este CPF já possui uma conta. Use Entrar com a senha cadastrada.';
   }
-  if (code === 'auth/weak-password') return 'Escolha uma senha com pelo menos 6 caracteres.';
+  if (code === 'auth/weak-password') return 'Escolha uma senha com pelo menos 8 caracteres.';
   if (code === 'auth/network-request-failed') return 'Falha de conexão. Verifique a internet e tente novamente.';
   if (code === 'auth/too-many-requests') return 'Muitas tentativas. Aguarde alguns minutos e tente de novo.';
   if (code === 'storage/unauthorized' || code === 'storage/canceled') {
     return 'Não foi possível enviar o currículo. Tente sem o arquivo ou use PDF/DOCX menor.';
   }
   if (code === 'permission-denied') return 'Não foi possível salvar o cadastro. Tente novamente mais tarde.';
+  if (isFirestoreQuotaError(error)) return FIRESTORE_QUOTA_MESSAGE;
   return 'Não foi possível concluir o cadastro. Tente novamente.';
 }
 
@@ -109,7 +114,7 @@ export default function Formulario() {
       setStep(3);
       return;
     }
-    if (password.length < 6) return setError('A senha deve ter pelo menos 6 caracteres.');
+    if (password.length < 8) return setError('A senha deve ter pelo menos 8 caracteres.');
     if (password !== confirmPassword) return setError('As senhas não coincidem.');
     setLoading(true);
     try {
@@ -206,7 +211,7 @@ export default function Formulario() {
                 {step === 3 && (
                   <div className={styles.grid}>
                     <p className={styles.accessInfo}>Seu login será o CPF <strong>{form.cpf}</strong>. Escolha uma senha para acessar sua conta.</p>
-                    <label className={styles.wide}>Senha<div className={styles.input}><PublicIcon name="lock" size={21} /><input required type="password" autoComplete="new-password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Pelo menos 6 caracteres" /></div></label>
+                    <label className={styles.wide}>Senha<div className={styles.input}><PublicIcon name="lock" size={21} /><input required type="password" autoComplete="new-password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Pelo menos 8 caracteres" /></div></label>
                     <label className={styles.wide}>Confirmar senha<div className={styles.input}><PublicIcon name="lock" size={21} /><input required type="password" autoComplete="new-password" minLength={6} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Digite a senha novamente" /></div></label>
                   </div>
                 )}

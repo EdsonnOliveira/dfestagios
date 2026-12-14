@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import toast from 'react-hot-toast';
 import PainelHeader from '../components/PainelHeader';
 import { AnimatedModal } from '../components/AnimatedModal';
 import ProtectedRoute from '../components/ProtectedRoute';
@@ -9,6 +10,7 @@ import { formatBolsaDisplay, formatDatePtBr } from '../services/rescisaoCalcServ
 import { Estagiario, Cliente } from '../types/firebase';
 import { getDownloadURL, ref } from 'firebase/storage';
 import { storage } from '../lib/firebase';
+import { toastFirestoreQuota } from '../lib/firestoreErrors';
 
 function formatDateDisplay(dataString: string | undefined): string {
   if (!dataString?.trim()) return '-';
@@ -77,6 +79,9 @@ export default function Painel() {
       setVinculacoesAtivas(data);
     } catch (error) {
       console.error('Erro ao carregar vinculações:', error);
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar vinculações.');
+      }
     }
   };
 
@@ -87,6 +92,9 @@ export default function Painel() {
       setEstagiarios(data);
     } catch (error) {
       console.error('Erro ao carregar estagiários:', error);
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar estagiários.');
+      }
     } finally {
       setLoading(false);
     }
@@ -98,6 +106,9 @@ export default function Painel() {
       setClientes(data);
     } catch (error) {
       console.error('Erro ao carregar clientes:', error);
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar clientes.');
+      }
     }
   };
 

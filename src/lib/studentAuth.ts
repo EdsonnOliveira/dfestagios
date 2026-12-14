@@ -1,11 +1,14 @@
 const STUDENT_AUTH_DOMAIN = 'alunos.df-estagios.invalid';
 
+/** Auth local-part is always sha256(cpf) hex — reject free-form *@domain signups. */
+const STUDENT_EMAIL_RE = /^[a-f0-9]{64}@alunos\.df-estagios\.invalid$/i;
+
 export function normalizeCpf(value: string): string {
   return value.replace(/\D/g, '');
 }
 
 export function isStudentAccountEmail(email: string | null | undefined): boolean {
-  return Boolean(email?.endsWith(`@${STUDENT_AUTH_DOMAIN}`));
+  return Boolean(email && STUDENT_EMAIL_RE.test(email.trim()));
 }
 
 export async function studentAuthEmail(cpf: string): Promise<string> {

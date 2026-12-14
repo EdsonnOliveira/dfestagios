@@ -8,7 +8,8 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy
+  orderBy,
+  arrayUnion,
 } from 'firebase/firestore';
 import {
   browserSessionPersistence,
@@ -20,7 +21,20 @@ import {
   User as FirebaseUser
 } from 'firebase/auth';
 import { db, auth } from '../lib/firebase';
+import {
+  FIRESTORE_CACHE_KEYS,
+  findInCachedCollection,
+  gatedRead,
+  getCachedCollection,
+  invalidateAllCollections,
+  invalidateCollection,
+  peekCachedCollection,
+  setFirestoreCacheAuthUid,
+} from '../lib/firestoreReadGate';
 import { Estagiario, EstagiarioWithCompanyEntry, Grupo, Cliente, Entrevista, EntrevistaCandidato, ClienteContratoLink, FichaRescisaoCopia, ReposicaoPendente, VinculacaoEstagiario } from '../types/firebase';
+import { isPanelAdminEmail } from '../constants/admin';
+import { assertPanelUser } from '../lib/panelAuth';
+import { safeHttpUrl, safeWhatsAppUrl } from '../lib/safeExternalUrl';
 
 function parseFirestoreDate(value: unknown): Date | null {
   if (!value) return null;
@@ -40,6 +54,7 @@ import { mensalidadesService } from './mensalidadesService';
 
 export const estagiariosService = {
   async getByCpf(cpf: string): Promise<Estagiario[]> {
+    assertPanelUser();
     const digits = cpf.replace(/\D/g, '');
     if (digits.length !== 11) return [];
     const masked = digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
@@ -48,7 +63,7 @@ export const estagiariosService = {
     return snapshot.docs.map((item) => ({ id: item.id, ...item.data() })) as Estagiario[];
   },
   async add(estagiario: Omit<Estagiario, 'id' | 'createdAt' | 'updatedAt'>) {
-    console.log('Tentando adicionar estagiário:', estagiario);
+    assertPanelUser();
     const now = new Date();
     try {
       const docRef = await addDoc(collection(db, 'estagiarios'), {
@@ -56,7 +71,7 @@ export const estagiariosService = {
         createdAt: now,
         updatedAt: now
       });
-      console.log('Estagiário adicionado com sucesso, ID:', docRef.id);
+      invalidateCollection(FIRESTORE_CACHE_KEYS.estagiarios);
       return docRef.id;
     } catch (error) {
       console.error('Erro ao adicionar estagiário:', error);
@@ -65,11 +80,14 @@ export const estagiariosService = {
   },
 
   async getAll() {
-    const querySnapshot = await getDocs(collection(db, 'estagiarios'));
-    return querySnapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    })) as Estagiario[];
+    assertPanelUser();
+    return getCachedCollection(FIRESTORE_CACHE_KEYS.estagiarios, async () => {
+      const querySnapshot = await getDocs(collection(db, 'estagiarios'));
+      return querySnapshot.docs.map(docSnap => ({
+        id: docSnap.id,
+        ...docSnap.data()
+      })) as Estagiario[];
+    });
   },
 
   async getByFilters(filters: {
@@ -79,6 +97,7 @@ export const estagiariosService = {
     curso?: string;
     escolaridade?: string;
   }) {
+    assertPanelUser();
     const constraints = [];
 
     if (filters.nome) {
@@ -121,22 +140,38 @@ export const estagiariosService = {
   },
 
   async update(id: string, data: Partial<Estagiario>) {
+    assertPanelUser();
     const docRef = doc(db, 'estagiarios', id);
     await updateDoc(docRef, {
       ...data,
       updatedAt: new Date()
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.estagiarios);
   },
 
   async getById(id: string): Promise<Estagiario | null> {
-    const docRef = doc(db, 'estagiarios', id);
-    const snap = await getDoc(docRef);
-    if (!snap.exists()) return null;
-    return { id: snap.id, ...snap.data() } as Estagiario;
+    const fromCache = findInCachedCollection<Estagiario>(
+      FIRESTORE_CACHE_KEYS.estagiarios,
+      id
+    );
+    if (fromCache) return fromCache;
+    return gatedRead(`estagiarios/${id}`, async () => {
+      const docRef = doc(db, 'estagiarios', id);
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) return null;
+      return { id: snap.id, ...snap.data() } as Estagiario;
+    });
   },
 
   async getByAuthUid(authUid: string): Promise<Estagiario | null> {
     if (!authUid.trim()) return null;
+    const current = auth.currentUser;
+    if (
+      !current ||
+      (current.uid !== authUid && !isPanelAdminEmail(current.email))
+    ) {
+      throw new Error('Não autorizado a consultar este cadastro.');
+    }
     const q = query(collection(db, 'estagiarios'), where('authUid', '==', authUid));
     const querySnapshot = await getDocs(q);
     if (querySnapshot.empty) return null;
@@ -148,6 +183,7 @@ export const estagiariosService = {
   },
 
   async toggleStatus(id: string, currentStatus: 'ativo' | 'inativo', motivoInativacao?: string) {
+    assertPanelUser();
     const docRef = doc(db, 'estagiarios', id);
     const newStatus = currentStatus === 'ativo' ? 'inativo' : 'ativo';
     const updateData: {
@@ -166,12 +202,15 @@ export const estagiariosService = {
     }
     
     await updateDoc(docRef, updateData);
+    invalidateCollection(FIRESTORE_CACHE_KEYS.estagiarios);
     return newStatus;
   },
 
   async delete(id: string) {
+    assertPanelUser();
     const docRef = doc(db, 'estagiarios', id);
     await deleteDoc(docRef);
+    invalidateCollection(FIRESTORE_CACHE_KEYS.estagiarios);
   }
 };
 
@@ -192,6 +231,9 @@ export const authService = {
 
   async signOut() {
     try {
+      // Drop in-memory Firestore reads before/while session ends (cross-user leak).
+      setFirestoreCacheAuthUid(null);
+      invalidateAllCollections();
       await signOut(auth);
     } catch (error) {
       console.error('Erro no logout:', error);
@@ -200,7 +242,10 @@ export const authService = {
   },
 
   onAuthStateChanged(callback: (user: FirebaseUser | null) => void) {
-    return onAuthStateChanged(auth, callback);
+    return onAuthStateChanged(auth, (user) => {
+      setFirestoreCacheAuthUid(user?.uid ?? null);
+      callback(user);
+    });
   },
 
   getCurrentUser() {
@@ -218,10 +263,16 @@ export const gruposService = {
   },
 
   async add(grupo: Omit<Grupo, 'id' | 'createdAt' | 'updatedAt'>) {
+    assertPanelUser();
+    const safeLink = safeWhatsAppUrl(String(grupo.link || ''));
+    if (!safeLink) {
+      throw new Error('Link do grupo deve ser um URL válido do WhatsApp.');
+    }
     const now = new Date();
     try {
       const docRef = await addDoc(collection(db, 'grupos'), {
         ...grupo,
+        link: safeLink,
         createdAt: now,
         updatedAt: now
       });
@@ -233,14 +284,24 @@ export const gruposService = {
   },
 
   async update(id: string, data: Partial<Grupo>) {
-    const docRef = doc(db, 'grupos', id);
-    await updateDoc(docRef, {
+    assertPanelUser();
+    const patch: Partial<Grupo> & { updatedAt: Date } = {
       ...data,
-      updatedAt: new Date()
-    });
+      updatedAt: new Date(),
+    };
+    if (data.link !== undefined) {
+      const safeLink = safeWhatsAppUrl(String(data.link || ''));
+      if (!safeLink) {
+        throw new Error('Link do grupo deve ser um URL válido do WhatsApp.');
+      }
+      patch.link = safeLink;
+    }
+    const docRef = doc(db, 'grupos', id);
+    await updateDoc(docRef, patch);
   },
 
   async delete(id: string) {
+    assertPanelUser();
     const docRef = doc(db, 'grupos', id);
     await deleteDoc(docRef);
   }
@@ -248,7 +309,7 @@ export const gruposService = {
 
 export const clientesService = {
   async add(cliente: Omit<Cliente, 'id' | 'createdAt' | 'updatedAt'>) {
-    console.log('Tentando adicionar cliente:', cliente);
+    assertPanelUser();
     const now = new Date();
     try {
       const docRef = await addDoc(collection(db, 'clientes'), {
@@ -256,7 +317,7 @@ export const clientesService = {
         createdAt: now,
         updatedAt: now
       });
-      console.log('Cliente adicionado com sucesso, ID:', docRef.id);
+      invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
       return docRef.id;
     } catch (error) {
       console.error('Erro ao adicionar cliente:', error);
@@ -265,18 +326,29 @@ export const clientesService = {
   },
 
   async getAll() {
-    const querySnapshot = await getDocs(collection(db, 'clientes'));
-    return querySnapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    })) as Cliente[];
+    assertPanelUser();
+    return getCachedCollection(FIRESTORE_CACHE_KEYS.clientes, async () => {
+      const querySnapshot = await getDocs(collection(db, 'clientes'));
+      return querySnapshot.docs.map(docSnap => ({
+        id: docSnap.id,
+        ...docSnap.data()
+      })) as Cliente[];
+    });
   },
 
   async getById(id: string): Promise<Cliente | null> {
-    const docRef = doc(db, 'clientes', id);
-    const snap = await getDoc(docRef);
-    if (!snap.exists()) return null;
-    return { id: snap.id, ...snap.data() } as Cliente;
+    assertPanelUser();
+    const fromCache = findInCachedCollection<Cliente>(
+      FIRESTORE_CACHE_KEYS.clientes,
+      id
+    );
+    if (fromCache) return fromCache;
+    return gatedRead(`clientes/${id}`, async () => {
+      const docRef = doc(db, 'clientes', id);
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) return null;
+      return { id: snap.id, ...snap.data() } as Cliente;
+    });
   },
 
   async getByFilters(filters: {
@@ -286,6 +358,7 @@ export const clientesService = {
     bairro?: string;
     status?: string;
   }) {
+    assertPanelUser();
     const constraints = [];
 
     if (filters.razaoSocial) {
@@ -329,17 +402,20 @@ export const clientesService = {
   },
 
   async update(id: string, data: Partial<Cliente>) {
+    assertPanelUser();
     const docRef = doc(db, 'clientes', id);
     await updateDoc(docRef, {
       ...data,
       updatedAt: new Date()
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
   },
 
   async addReposicaoPendente(
     clienteId: string,
     reposicao: Omit<ReposicaoPendente, 'id'>
   ): Promise<ReposicaoPendente> {
+    assertPanelUser();
     const clienteRef = doc(db, 'clientes', clienteId);
     const snap = await getDoc(clienteRef);
     if (!snap.exists()) {
@@ -363,6 +439,7 @@ export const clientesService = {
       reposicoesPendentes,
       updatedAt: new Date(),
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
     return entry;
   },
 
@@ -387,6 +464,7 @@ export const clientesService = {
       reposicoesPendentes,
       updatedAt: new Date(),
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
     return true;
   },
 
@@ -394,6 +472,7 @@ export const clientesService = {
     clienteId: string,
     ficha: Omit<FichaRescisaoCopia, 'id' | 'status' | 'copiadoEm' | 'concluidaEm'>
   ): Promise<FichaRescisaoCopia> {
+    assertPanelUser();
     const clienteRef = doc(db, 'clientes', clienteId);
     const snap = await getDoc(clienteRef);
     if (!snap.exists()) {
@@ -423,6 +502,7 @@ export const clientesService = {
         fichasRescisao: fichas,
         updatedAt: new Date(),
       });
+      invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
       return fichas[pendingIndex];
     }
     const entry: FichaRescisaoCopia = {
@@ -441,10 +521,12 @@ export const clientesService = {
       fichasRescisao: [...fichas, entry],
       updatedAt: new Date(),
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
     return entry;
   },
 
   async concluirFichaRescisao(clienteId: string, estagiarioId: string): Promise<boolean> {
+    assertPanelUser();
     const clienteRef = doc(db, 'clientes', clienteId);
     const snap = await getDoc(clienteRef);
     if (!snap.exists()) return false;
@@ -465,6 +547,7 @@ export const clientesService = {
       fichasRescisao,
       updatedAt: new Date(),
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
     return true;
   },
 
@@ -472,6 +555,7 @@ export const clientesService = {
     clienteId: string,
     estagiarioId: string
   ): Promise<boolean> {
+    assertPanelUser();
     const clienteRef = doc(db, 'clientes', clienteId);
     const snap = await getDoc(clienteRef);
     if (!snap.exists()) return false;
@@ -485,6 +569,7 @@ export const clientesService = {
       fichasRescisao,
       updatedAt: new Date(),
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
     return true;
   },
 
@@ -500,6 +585,7 @@ export const clientesService = {
       reposicoesPendentes,
       updatedAt: new Date(),
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
     return true;
   },
 
@@ -514,6 +600,7 @@ export const clientesService = {
       status: newStatus,
       updatedAt: new Date()
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
 
     // Se o cliente foi inativado ou bloqueado, excluir mensalidades abertas
     if (newStatus === 'inativo' || newStatus === 'bloqueado') {
@@ -529,6 +616,7 @@ export const clientesService = {
   },
 
   async updateStatus(id: string, newStatus: 'ativo' | 'em-andamento' | 'bloqueado' | 'inativo', motivo?: string) {
+    assertPanelUser();
     const docRef = doc(db, 'clientes', id);
     const updateData: { status: string; updatedAt: Date; motivoStatus?: string } = {
       status: newStatus,
@@ -540,6 +628,7 @@ export const clientesService = {
     }
 
     await updateDoc(docRef, updateData);
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
 
     // Se o cliente foi inativado ou bloqueado, excluir mensalidades abertas
     if (newStatus === 'inativo' || newStatus === 'bloqueado') {
@@ -555,6 +644,7 @@ export const clientesService = {
   },
 
   async delete(id: string) {
+    assertPanelUser();
     const docRef = doc(db, 'clientes', id);
     
     // Excluir mensalidades abertas antes de excluir o cliente
@@ -566,6 +656,7 @@ export const clientesService = {
     }
     
     await deleteDoc(docRef);
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
   }
 };
 
@@ -578,45 +669,61 @@ export const vinculacoesService = {
   async vincularEstagiario(
     clienteId: string,
     estagiarioId: string,
-    dataVinculacaoOverride?: Date
+    dataVinculacaoOverride?: Date,
+    options?: {
+      contratoPdfDrivePath?: string;
+      termosDireitosPdfDrivePath?: string;
+      empresaFilialId?: string;
+      /** @deprecated Public forms use Admin APIs; kept for call-site compatibility. */
+      publicForm?: boolean;
+    }
   ) {
+    assertPanelUser();
     const now = new Date();
     const dataVinculacao = dataVinculacaoOverride ?? now;
     try {
+      let contratoPdfDrivePath = options?.contratoPdfDrivePath?.trim() || '';
+      let termosDireitosPdfDrivePath =
+        options?.termosDireitosPdfDrivePath?.trim() || '';
+      let empresaFilialId = options?.empresaFilialId?.trim() || '';
+
       const estagiario = await estagiariosService.getById(estagiarioId);
+      if (!contratoPdfDrivePath) {
+        contratoPdfDrivePath = estagiario?.contratoPdfDrivePath?.trim() || '';
+      }
+      if (!termosDireitosPdfDrivePath) {
+        termosDireitosPdfDrivePath =
+          estagiario?.termosDireitosAceite?.pdfDrivePath?.trim() || '';
+      }
+      if (!empresaFilialId) {
+        empresaFilialId = estagiario?.empresaFilialId?.trim() || '';
+      }
+
       const docRef = await addDoc(collection(db, 'vinculacoes'), {
         clienteId,
         estagiarioId,
         dataVinculacao,
         status: 'ativo',
-        ...(estagiario?.contratoPdfDrivePath ? { contratoPdfDrivePath: estagiario.contratoPdfDrivePath } : {}),
-        ...(estagiario?.termosDireitosAceite?.pdfDrivePath
-          ? { termosDireitosPdfDrivePath: estagiario.termosDireitosAceite.pdfDrivePath }
+        ...(contratoPdfDrivePath ? { contratoPdfDrivePath } : {}),
+        ...(termosDireitosPdfDrivePath
+          ? { termosDireitosPdfDrivePath }
           : {}),
         createdAt: now,
         updatedAt: now
       });
-      
-      // Atualizar o cliente para incluir o estagiário na lista
+
       const clienteRef = doc(db, 'clientes', clienteId);
-      const cliente = await getDoc(clienteRef);
-      if (cliente.exists()) {
-        const clienteData = cliente.data() as Cliente;
-        const estagiariosVinculados = clienteData.estagiariosVinculados || [];
-        if (!estagiariosVinculados.includes(estagiarioId)) {
-          estagiariosVinculados.push(estagiarioId);
-          await updateDoc(clienteRef, {
-            estagiariosVinculados,
-            updatedAt: now
-          });
-        }
-      }
+      await updateDoc(clienteRef, {
+        estagiariosVinculados: arrayUnion(estagiarioId),
+        updatedAt: now
+      });
+      invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
 
       await clientesService.resolveReposicaoPendente(
         clienteId,
-        estagiario?.empresaFilialId?.trim()
+        empresaFilialId
       );
-      
+
       return docRef.id;
     } catch (error) {
       console.error('Erro ao vincular estagiário:', error);
@@ -624,13 +731,37 @@ export const vinculacoesService = {
     }
   },
 
-  async setContractPath(estagiarioId: string, path: string): Promise<void> {
+  async setContractPath(
+    estagiarioId: string,
+    path: string,
+    vinculacaoId?: string
+  ): Promise<void> {
+    assertPanelUser();
+    if (vinculacaoId) {
+      await updateDoc(doc(db, 'vinculacoes', vinculacaoId), {
+        contratoPdfDrivePath: path,
+        updatedAt: new Date(),
+      });
+      return;
+    }
     const q = query(collection(db, 'vinculacoes'), where('estagiarioId', '==', estagiarioId), where('status', '==', 'ativo'));
     const snapshot = await getDocs(q);
     await Promise.all(snapshot.docs.map((item) => updateDoc(item.ref, { contratoPdfDrivePath: path, updatedAt: new Date() })));
   },
 
-  async setTermosDireitosPath(estagiarioId: string, path: string): Promise<void> {
+  async setTermosDireitosPath(
+    estagiarioId: string,
+    path: string,
+    vinculacaoId?: string
+  ): Promise<void> {
+    assertPanelUser();
+    if (vinculacaoId) {
+      await updateDoc(doc(db, 'vinculacoes', vinculacaoId), {
+        termosDireitosPdfDrivePath: path,
+        updatedAt: new Date(),
+      });
+      return;
+    }
     const q = query(
       collection(db, 'vinculacoes'),
       where('estagiarioId', '==', estagiarioId),
@@ -645,6 +776,7 @@ export const vinculacoesService = {
   },
 
   async desvincularEstagiario(clienteId: string, estagiarioId: string) {
+    assertPanelUser();
     try {
       // Buscar a vinculação ativa
       const q = query(
@@ -673,6 +805,7 @@ export const vinculacoesService = {
           estagiariosVinculados,
           updatedAt: new Date()
         });
+        invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
       }
     } catch (error) {
       console.error('Erro ao desvincular estagiário:', error);
@@ -681,24 +814,52 @@ export const vinculacoesService = {
   },
 
   async getEstagiariosVinculados(clienteId: string): Promise<EstagiarioWithCompanyEntry[]> {
+    assertPanelUser();
     try {
-      const q = query(
-        collection(db, 'vinculacoes'),
-        where('clienteId', '==', clienteId),
-        where('status', '==', 'ativo')
+      const querySnapshot = await gatedRead(
+        `vinculacoes:cliente:${clienteId}:ativo`,
+        async () => {
+          const q = query(
+            collection(db, 'vinculacoes'),
+            where('clienteId', '==', clienteId),
+            where('status', '==', 'ativo')
+          );
+          return getDocs(q);
+        }
       );
-      const querySnapshot = await getDocs(q);
 
       if (querySnapshot.empty) return [];
 
-      const estagiarios = await estagiariosService.getAll();
-      const byId = new Map(estagiarios.map((e) => [e.id!, e]));
+      const rows = querySnapshot.docs.map((docSnap) => {
+        const row = docSnap.data();
+        return {
+          estagiarioId: String(row.estagiarioId ?? ''),
+          dataVinculacao: row.dataVinculacao,
+        };
+      });
+      const uniqueIds = [...new Set(rows.map((r) => r.estagiarioId).filter(Boolean))];
+      const byId = new Map<string, Estagiario>();
+      const cachedList = peekCachedCollection<Estagiario[]>(
+        FIRESTORE_CACHE_KEYS.estagiarios
+      );
+      if (cachedList) {
+        for (const est of cachedList) {
+          if (est.id) byId.set(est.id, est);
+        }
+      }
+      const missingIds = uniqueIds.filter((id) => !byId.has(id));
+      if (missingIds.length > 0) {
+        const fetched = await Promise.all(
+          missingIds.map((id) => estagiariosService.getById(id))
+        );
+        for (const est of fetched) {
+          if (est?.id) byId.set(est.id, est);
+        }
+      }
 
       const result: EstagiarioWithCompanyEntry[] = [];
-      for (const docSnap of querySnapshot.docs) {
-        const row = docSnap.data();
-        const estId = row.estagiarioId as string;
-        const est = byId.get(estId);
+      for (const row of rows) {
+        const est = byId.get(row.estagiarioId);
         if (est) {
           result.push({
             ...est,
@@ -718,20 +879,49 @@ export const vinculacoesService = {
 
   async getClientesDoEstagiario(estagiarioId: string) {
     try {
-      const q = query(
-        collection(db, 'vinculacoes'),
-        where('estagiarioId', '==', estagiarioId),
-        where('status', '==', 'ativo')
+      const querySnapshot = await gatedRead(
+        `vinculacoes:estagiario:${estagiarioId}:ativo`,
+        async () => {
+          const q = query(
+            collection(db, 'vinculacoes'),
+            where('estagiarioId', '==', estagiarioId),
+            where('status', '==', 'ativo')
+          );
+          return getDocs(q);
+        }
       );
-      const querySnapshot = await getDocs(q);
       
-      const clienteIds = querySnapshot.docs.map(doc => doc.data().clienteId);
+      const clienteIds = [
+        ...new Set(
+          querySnapshot.docs
+            .map((docSnap) => String(docSnap.data().clienteId ?? ''))
+            .filter(Boolean)
+        ),
+      ];
       
       if (clienteIds.length === 0) return [];
-      
-      // Buscar os dados dos clientes
-      const clientes = await clientesService.getAll();
-      return clientes.filter(cliente => clienteIds.includes(cliente.id!));
+
+      const byId = new Map<string, Cliente>();
+      const cachedList = peekCachedCollection<Cliente[]>(
+        FIRESTORE_CACHE_KEYS.clientes
+      );
+      if (cachedList) {
+        for (const cliente of cachedList) {
+          if (cliente.id) byId.set(cliente.id, cliente);
+        }
+      }
+      const missingIds = clienteIds.filter((id) => !byId.has(id));
+      if (missingIds.length > 0) {
+        const fetched = await Promise.all(
+          missingIds.map((id) => clientesService.getById(id))
+        );
+        for (const cliente of fetched) {
+          if (cliente?.id) byId.set(cliente.id, cliente);
+        }
+      }
+      return clienteIds
+        .map((id) => byId.get(id))
+        .filter((c): c is Cliente => Boolean(c?.id));
     } catch (error) {
       console.error('Erro ao buscar clientes do estagiário:', error);
       throw error;
@@ -741,63 +931,123 @@ export const vinculacoesService = {
   async getVinculacoesAtivas(): Promise<
     Array<{ clienteId: string; estagiarioId: string }>
   > {
-    const q = query(
-      collection(db, 'vinculacoes'),
-      where('status', '==', 'ativo')
-    );
-    const querySnapshot = await getDocs(q);
-    return querySnapshot.docs.map((docSnap) => {
-      const data = docSnap.data();
-      return {
-        clienteId: String(data.clienteId ?? ''),
-        estagiarioId: String(data.estagiarioId ?? ''),
-      };
+    assertPanelUser();
+    return gatedRead('vinculacoes:ativas', async () => {
+      const q = query(
+        collection(db, 'vinculacoes'),
+        where('status', '==', 'ativo')
+      );
+      const querySnapshot = await getDocs(q);
+      return querySnapshot.docs.map((docSnap) => {
+        const data = docSnap.data();
+        return {
+          clienteId: String(data.clienteId ?? ''),
+          estagiarioId: String(data.estagiarioId ?? ''),
+        };
+      });
     });
   },
 };
 
+function sanitizeEntrevistaWrite<T extends Partial<Entrevista>>(data: T): T {
+  if (data.googleMapsLink === undefined) return data;
+  const raw = String(data.googleMapsLink || '').trim();
+  if (!raw) return { ...data, googleMapsLink: '' };
+  const safe = safeHttpUrl(raw);
+  if (!safe) {
+    throw new Error('Link do Google Maps inválido. Use uma URL http(s).');
+  }
+  return { ...data, googleMapsLink: safe };
+}
+
 export const entrevistasService = {
   async add(entrevista: Omit<Entrevista, 'id' | 'createdAt' | 'updatedAt'>) {
+    assertPanelUser();
     const now = new Date();
+    const payload = sanitizeEntrevistaWrite(entrevista);
     const docRef = await addDoc(collection(db, 'entrevistas'), {
-      ...entrevista,
+      ...payload,
       createdAt: now,
       updatedAt: now,
     });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.entrevistas);
+    invalidateCollection(FIRESTORE_CACHE_KEYS.entrevistasPublic);
     return docRef.id;
   },
 
   async getAll() {
-    const querySnapshot = await getDocs(collection(db, 'entrevistas'));
-    return querySnapshot.docs.map((docSnap) => ({
-      id: docSnap.id,
-      ...docSnap.data(),
-    })) as Entrevista[];
-  },
-
-  async getById(id: string): Promise<Entrevista | null> {
-    const docRef = doc(db, 'entrevistas', id);
-    const snap = await getDoc(docRef);
-    if (!snap.exists()) return null;
-    return { id: snap.id, ...snap.data() } as Entrevista;
-  },
-
-  async update(id: string, data: Partial<Entrevista>) {
-    const docRef = doc(db, 'entrevistas', id);
-    await updateDoc(docRef, {
-      ...data,
-      updatedAt: new Date(),
+    assertPanelUser();
+    return getCachedCollection(FIRESTORE_CACHE_KEYS.entrevistas, async () => {
+      const querySnapshot = await getDocs(collection(db, 'entrevistas'));
+      return querySnapshot.docs.map((docSnap) => ({
+        id: docSnap.id,
+        ...docSnap.data(),
+      })) as Entrevista[];
     });
   },
 
+  /**
+   * Public marketing vacancies via Admin API (DTO only — no client Firestore read).
+   */
+  async getPublicVacancies(): Promise<Entrevista[]> {
+    const PUBLIC_TTL_MS = 5 * 60_000;
+    return getCachedCollection(
+      FIRESTORE_CACHE_KEYS.entrevistasPublic,
+      async () => {
+        const res = await fetch('/api/public/vacancies');
+        const body = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          vacancies?: Entrevista[];
+          error?: string;
+        };
+        if (!res.ok || !body.ok || !Array.isArray(body.vacancies)) {
+          throw new Error(body.error || 'Não foi possível carregar as vagas.');
+        }
+        return body.vacancies;
+      },
+      PUBLIC_TTL_MS
+    );
+  },
+
+  async getById(id: string): Promise<Entrevista | null> {
+    assertPanelUser();
+    const fromCache = findInCachedCollection<Entrevista>(
+      FIRESTORE_CACHE_KEYS.entrevistas,
+      id
+    );
+    if (fromCache) return fromCache;
+    return gatedRead(`entrevistas/${id}`, async () => {
+      const docRef = doc(db, 'entrevistas', id);
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) return null;
+      return { id: snap.id, ...snap.data() } as Entrevista;
+    });
+  },
+
+  async update(id: string, data: Partial<Entrevista>) {
+    assertPanelUser();
+    const payload = sanitizeEntrevistaWrite(data);
+    const docRef = doc(db, 'entrevistas', id);
+    await updateDoc(docRef, {
+      ...payload,
+      updatedAt: new Date(),
+    });
+    invalidateCollection(FIRESTORE_CACHE_KEYS.entrevistas);
+    invalidateCollection(FIRESTORE_CACHE_KEYS.entrevistasPublic);
+  },
+
   async delete(id: string) {
+    assertPanelUser();
     const docRef = doc(db, 'entrevistas', id);
     await deleteDoc(docRef);
+    invalidateCollection(FIRESTORE_CACHE_KEYS.entrevistas);
+    invalidateCollection(FIRESTORE_CACHE_KEYS.entrevistasPublic);
   },
 };
 
 export const entrevistaCandidatosService = {
   async getByTelefone(telefone: string) {
+    assertPanelUser();
     const digits = telefone.replace(/\D/g, '');
     if (digits.length < 10) return [] as EntrevistaCandidato[];
     const variants = [digits, digits.startsWith('55') && digits.length > 11 ? digits.slice(2) : `55${digits}`];
@@ -808,6 +1058,7 @@ export const entrevistaCandidatosService = {
   async add(
     candidato: Omit<EntrevistaCandidato, 'id' | 'createdAt' | 'updatedAt'>
   ) {
+    assertPanelUser();
     const now = new Date();
     const docRef = await addDoc(collection(db, 'entrevistaCandidatos'), {
       ...candidato,
@@ -818,6 +1069,7 @@ export const entrevistaCandidatosService = {
   },
 
   async getByEntrevistaId(entrevistaId: string) {
+    assertPanelUser();
     const q = query(
       collection(db, 'entrevistaCandidatos'),
       where('entrevistaId', '==', entrevistaId)
@@ -830,6 +1082,7 @@ export const entrevistaCandidatosService = {
   },
 
   async update(id: string, data: Partial<EntrevistaCandidato>) {
+    assertPanelUser();
     const docRef = doc(db, 'entrevistaCandidatos', id);
     await updateDoc(docRef, {
       ...data,
@@ -838,6 +1091,7 @@ export const entrevistaCandidatosService = {
   },
 
   async delete(id: string) {
+    assertPanelUser();
     const docRef = doc(db, 'entrevistaCandidatos', id);
     await deleteDoc(docRef);
   },
@@ -877,6 +1131,7 @@ export const clienteContratoLinksService = {
   async add(
     link: Omit<ClienteContratoLink, 'id' | 'createdAt' | 'updatedAt'>
   ) {
+    assertPanelUser();
     const now = new Date();
     const payload = Object.fromEntries(
       Object.entries({ ...link, createdAt: now, updatedAt: now }).filter(
@@ -888,6 +1143,7 @@ export const clienteContratoLinksService = {
   },
 
   async getAll() {
+    assertPanelUser();
     const querySnapshot = await getDocs(collection(db, 'clienteContratoLinks'));
     return querySnapshot.docs.map((docSnap) => ({
       id: docSnap.id,
@@ -896,6 +1152,7 @@ export const clienteContratoLinksService = {
   },
 
   async getByClienteId(clienteId: string) {
+    assertPanelUser();
     const q = query(
       collection(db, 'clienteContratoLinks'),
       where('clienteId', '==', clienteId)
@@ -908,6 +1165,7 @@ export const clienteContratoLinksService = {
   },
 
   async findByClienteAndEstagiario(clienteId: string, estagiarioId: string) {
+    assertPanelUser();
     const q = query(
       collection(db, 'clienteContratoLinks'),
       where('clienteId', '==', clienteId),
@@ -932,6 +1190,7 @@ export const clienteContratoLinksService = {
   },
 
   async update(id: string, data: Partial<ClienteContratoLink>) {
+    assertPanelUser();
     const docRef = doc(db, 'clienteContratoLinks', id);
     await updateDoc(docRef, {
       ...data,
@@ -940,11 +1199,13 @@ export const clienteContratoLinksService = {
   },
 
   async delete(id: string) {
+    assertPanelUser();
     const docRef = doc(db, 'clienteContratoLinks', id);
     await deleteDoc(docRef);
   },
 
   async deleteByEstagiarioAndCliente(clienteId: string, estagiarioId: string) {
+    assertPanelUser();
     const q = query(
       collection(db, 'clienteContratoLinks'),
       where('clienteId', '==', clienteId),
@@ -955,6 +1216,7 @@ export const clienteContratoLinksService = {
   },
 
   async markContratoPreenchido(estagiarioId: string, clienteId: string) {
+    assertPanelUser();
     const q = query(
       collection(db, 'clienteContratoLinks'),
       where('estagiarioId', '==', estagiarioId),

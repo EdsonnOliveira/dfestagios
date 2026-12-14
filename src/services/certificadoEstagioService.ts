@@ -1,12 +1,12 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import type { Cliente, Estagiario } from '../types/firebase';
-import type { StudentInternship } from '../lib/studentPortal';
+import type { Estagiario } from '../types/firebase';
+import type { StudentCompany, StudentInternship } from '../lib/studentPortal';
 import { formatIsoDate } from '../lib/studentPortal';
 
 export async function generateInternshipCertificate(
   student: Estagiario,
   internship: StudentInternship,
-  client: Cliente
+  client: StudentCompany
 ): Promise<Blob> {
   if (!internship.certificateEligible) throw new Error('O certificado estará disponível após seis meses de estágio.');
   const response = await fetch('/templates/certificado-estagio.pdf');
@@ -51,7 +51,7 @@ export async function generateInternshipCertificate(
   return new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
 }
 
-export async function downloadInternshipCertificate(student: Estagiario, internship: StudentInternship, client: Cliente): Promise<void> {
+export async function downloadInternshipCertificate(student: Estagiario, internship: StudentInternship, client: StudentCompany): Promise<void> {
   const blob = await generateInternshipCertificate(student, internship, client);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

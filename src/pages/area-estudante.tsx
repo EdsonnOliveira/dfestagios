@@ -5,16 +5,24 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { isStudentAccountEmail } from '../lib/studentAuth';
 import { buildEntrevistaConfirmacaoMessage } from '../lib/entrevistaMessage';
-import { buildStudentInternships, buildStudentInterviews, formatIsoDate, type StudentInternship, type StudentInterview } from '../lib/studentPortal';
+import {
+  buildStudentInternships,
+  buildStudentInterviews,
+  formatIsoDate,
+  toStudentCompany,
+  toStudentInterviewView,
+  type StudentInternship,
+  type StudentInterview,
+} from '../lib/studentPortal';
 import { vacancyLocation, vacancyWhatsAppUrl } from '../lib/publicVacancies';
 import { usePublicVacancies } from '../components/PublicVacancies';
-import { authService, clientesService, estagiariosService, entrevistaCandidatosService, entrevistasService, vinculacoesService } from '../services/firebase';
+import { authService, estagiariosService, entrevistaCandidatosService, vinculacoesService } from '../services/firebase';
 import { relatorioAdministrativoService } from '../services/relatorioAdministrativoService';
 import { driveStorageService } from '../services/driveStorageService';
 import { downloadBlobAsFile } from '../services/termosEstagiarioPdfService';
 import { downloadInternshipCertificate } from '../services/certificadoEstagioService';
 import { updateStudentProfile } from '../services/studentRegistrationService';
-import type { Cliente, Entrevista, Estagiario } from '../types/firebase';
+import type { Entrevista, Estagiario } from '../types/firebase';
 import PublicIcon, { type PublicIconName } from '../components/PublicIcon';
 
 type Tab = 'inicio' | 'vagas' | 'candidaturas' | 'estagios' | 'perfil';
@@ -111,30 +119,55 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
         if (!ownProfile) {
           ownProfile = await estagiariosService.getByAuthUid(user.uid).catch(() => null);
         }
-        if (!ownProfile) throw new Error('Cadastro não encontrado.');
+        if (!ownProfile?.id) throw new Error('Cadastro não encontrado.');
         if (!active) return;
         setProfile(ownProfile);
-        const matches = await estagiariosService.getByCpf(ownProfile.cpf ?? '').catch(() => [ownProfile]);
-        const records = Array.from(new Map([ownProfile, ...matches].filter((item) => item.id).map((item) => [item.id!, item])).values());
-        const histories = await Promise.all(records.map(async (record) => {
-          const [links, events] = await Promise.all([
-            vinculacoesService.getByEstagiarioId(record.id!),
-            relatorioAdministrativoService.getByEstagiarioId(record.id!),
-          ]);
-          return { record, links, events };
-        }));
-        const clientIds = [...new Set(histories.flatMap(({ links, events }) => [
-          ...links.map((link) => link.clienteId),
-          ...events.map((event) => event.clienteId),
-        ]))];
-        const clients = (await Promise.all(clientIds.map((id) => clientesService.getById(id)))).filter((item): item is Cliente => item !== null);
-        const history = histories.flatMap(({ record, links, events }) => buildStudentInternships(record, links, events, clients));
-        const candidates = await entrevistaCandidatosService.getByTelefone(ownProfile.telefone1);
-        const interviewIds = [...new Set(candidates.map((candidate) => candidate.entrevistaId))];
-        const interviewData = (await Promise.all(interviewIds.map((id) => entrevistasService.getById(id)))).filter((item): item is Entrevista => item !== null);
+        const ownedId = ownProfile.id;
+        const [links, events, candidates] = await Promise.all([
+          vinculacoesService.getByEstagiarioId(ownedId),
+          relatorioAdministrativoService.getByEstagiarioId(ownedId),
+          entrevistaCandidatosService.getByEstagiarioId(ownedId),
+        ]);
+        const ownedCandidates = candidates.filter(
+          (candidate) => candidate.estagiarioId === ownedId
+        );
+        const idToken = await user.getIdToken();
+        const companiesRes = await fetch('/api/student/companies', {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const companiesBody = (await companiesRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          companies?: ReturnType<typeof toStudentCompany>[];
+          error?: string;
+        };
+        if (!companiesRes.ok || !companiesBody.ok) {
+          throw new Error(
+            companiesBody.error || 'Não foi possível carregar as empresas.'
+          );
+        }
+        const clients = Array.isArray(companiesBody.companies)
+          ? companiesBody.companies
+          : [];
+        const history = buildStudentInternships(ownProfile, links, events, clients);
+        const interviewsRes = await fetch('/api/student/interviews', {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const interviewsBody = (await interviewsRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          interviews?: Entrevista[];
+          error?: string;
+        };
+        if (!interviewsRes.ok || !interviewsBody.ok) {
+          throw new Error(
+            interviewsBody.error || 'Não foi possível carregar as entrevistas.'
+          );
+        }
+        const interviewData = Array.isArray(interviewsBody.interviews)
+          ? interviewsBody.interviews.map(toStudentInterviewView)
+          : [];
         if (!active) return;
         setInternships(history);
-        setInterviews(buildStudentInterviews(candidates, interviewData, ownProfile.telefone1));
+        setInterviews(buildStudentInterviews(ownedCandidates, interviewData, [ownedId]));
       } catch (cause) {
         if (active) setDataError(cause instanceof Error ? cause.message : 'Não foi possível carregar seus dados.');
       } finally {
@@ -173,8 +206,20 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function ownedDrivePaths(): Set<string> {
+    return new Set(
+      internships.flatMap((item) =>
+        [item.tcePath, item.termosDireitosPath].filter((value): value is string => Boolean(value))
+      )
+    );
+  }
+
   async function openTce(path: string) {
     setDocumentError('');
+    if (!ownedDrivePaths().has(path)) {
+      setDocumentError('Documento não autorizado para esta conta.');
+      return;
+    }
     try {
       const url = await driveStorageService.getSignedDownloadUrl(path);
       setTcePreview({ path, url });
@@ -189,6 +234,10 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
 
   async function downloadTermos(path: string) {
     setDocumentError('');
+    if (!ownedDrivePaths().has(path)) {
+      setDocumentError('Documento não autorizado para esta conta.');
+      return;
+    }
     try {
       const blob = await driveStorageService.getFileBlob(path);
       const base = path.split('/').pop()?.split('###').pop() || 'Termos_Direitos_Estagiario.pdf';

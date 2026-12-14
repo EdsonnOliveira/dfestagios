@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Head from 'next/head';
 import toast from 'react-hot-toast';
+import { toastFirestoreQuota } from '../lib/firestoreErrors';
+import { safeHttpUrl } from '../lib/safeExternalUrl';
+import { createSignedFormLink } from '../lib/formLinkClient';
 import PainelHeader from '../components/PainelHeader';
 import { AnimatedModal } from '../components/AnimatedModal';
 import ProtectedRoute from '../components/ProtectedRoute';
@@ -72,6 +75,7 @@ interface ContratoLinkItem {
   link: string;
   estagiarioId?: string;
   clienteId?: string;
+  filialId?: string;
   sourceType: 'entrevista' | 'cliente';
   sourceId: string;
   createdAt: Date;
@@ -453,7 +457,9 @@ export default function EntrevistasPage() {
       setAllCandidatos(candidatosLists.flat());
     } catch (error) {
       console.error(error);
-      toast.error('Erro ao carregar entrevistas.');
+      if (!toastFirestoreQuota(error)) {
+        toast.error('Erro ao carregar entrevistas.');
+      }
     } finally {
       setLoading(false);
     }
@@ -1094,10 +1100,6 @@ export default function EntrevistasPage() {
               candidato,
               estagiarioHasContratoPreenchido(estagiario)
             );
-            const filialQuery = entrevista.filialId
-              ? `&filialId=${encodeURIComponent(entrevista.filialId)}`
-              : '';
-            const link = `${window.location.origin}/formulario-contrato-estagio?clienteId=${encodeURIComponent(entrevista.clienteId)}&estagiarioId=${encodeURIComponent(candidato.estagiarioId)}${filialQuery}`;
             return {
               id: `entrevista-${candidato.id}`,
               empresaNome: entrevista.empresaNome,
@@ -1107,9 +1109,12 @@ export default function EntrevistasPage() {
                 candidato.telefone?.trim() ||
                 '',
               status,
-              link,
+              link: 'signed',
               estagiarioId: candidato.estagiarioId,
               clienteId: entrevista.clienteId,
+              ...(entrevista.filialId
+                ? { filialId: entrevista.filialId }
+                : {}),
               sourceType: 'entrevista',
               sourceId: candidato.id,
               createdAt: parseLinkDate(candidato.updatedAt ?? candidato.createdAt),
@@ -1181,10 +1186,6 @@ export default function EntrevistasPage() {
             clienteLink.filialId?.trim() ||
             estagiario.empresaFilialId?.trim() ||
             '';
-          const filialQuery = resolvedFilialId
-            ? `&filialId=${encodeURIComponent(resolvedFilialId)}`
-            : '';
-          const link = `${window.location.origin}/formulario-contrato-estagio?clienteId=${encodeURIComponent(clienteLink.clienteId)}&estagiarioId=${encodeURIComponent(clienteLink.estagiarioId)}${filialQuery}`;
           return {
             id: `cliente-${clienteLink.id}`,
             empresaNome: resolveEmpresaNome(cliente, resolvedFilialId),
@@ -1194,9 +1195,10 @@ export default function EntrevistasPage() {
               clienteLink.telefone?.trim() ||
               '',
             status,
-            link,
+            link: 'signed',
             estagiarioId: clienteLink.estagiarioId,
             clienteId: clienteLink.clienteId,
+            ...(resolvedFilialId ? { filialId: resolvedFilialId } : {}),
             sourceType: 'cliente',
             sourceId: clienteLink.id,
             createdAt: parseLinkDate(clienteLink.updatedAt ?? clienteLink.createdAt),
@@ -1220,13 +1222,26 @@ export default function EntrevistasPage() {
     void loadContratoLinks();
   };
 
-  const handleCopyContratoLink = async (link: string) => {
-    if (!link || typeof window === 'undefined') return;
+  const handleCopyContratoLink = async (item: ContratoLinkItem) => {
+    if (typeof window === 'undefined') return;
+    if (!item.clienteId || !item.estagiarioId) {
+      toast.error('Link incompleto.');
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(link);
+      const signed = await createSignedFormLink({
+        typ: 'contrato',
+        clienteId: item.clienteId,
+        estagiarioId: item.estagiarioId,
+        ...(item.filialId ? { filialId: item.filialId } : {}),
+      });
+      await navigator.clipboard.writeText(signed.url);
       toast.success('Link copiado.');
-    } catch {
-      toast.error('Não foi possível copiar.');
+    } catch (error) {
+      console.error(error);
+      toast.error(
+        error instanceof Error ? error.message : 'Não foi possível copiar.'
+      );
     }
   };
 
@@ -1698,18 +1713,26 @@ export default function EntrevistasPage() {
           : item;
       setCandidatos((prev) => prev.map(syncCandidato));
       setAllCandidatos((prev) => prev.map(syncCandidato));
-      const filialQuery = selectedEntrevista.filialId
-        ? `&filialId=${encodeURIComponent(selectedEntrevista.filialId)}`
-        : '';
-      const url = `${window.location.origin}/formulario-contrato-estagio?clienteId=${encodeURIComponent(selectedEntrevista.clienteId)}&estagiarioId=${encodeURIComponent(estagiarioId)}${filialQuery}`;
-      await navigator.clipboard.writeText(url);
+      const signed = await createSignedFormLink({
+        typ: 'contrato',
+        clienteId: selectedEntrevista.clienteId,
+        estagiarioId,
+        ...(selectedEntrevista.filialId
+          ? { filialId: selectedEntrevista.filialId }
+          : {}),
+      });
+      await navigator.clipboard.writeText(signed.url);
       await refreshCandidatos(selectedEntrevista.id);
       toast.success(
         'Link copiado. Acompanhe em Entrevistas → Links de contrato.'
       );
     } catch (error) {
       console.error(error);
-      toast.error('Erro ao gerar link de contrato.');
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao gerar link de contrato.'
+      );
     } finally {
       setLoadingAction(false);
     }
@@ -2489,10 +2512,13 @@ export default function EntrevistasPage() {
                     {selectedEntrevista.pontoReferencia?.trim() || '-'}
                   </p>
                 </div>
-                {selectedEntrevista.googleMapsLink?.trim() && (
+                {(() => {
+                  const mapsUrl = safeHttpUrl(selectedEntrevista.googleMapsLink ?? '');
+                  if (!mapsUrl) return null;
+                  return (
                   <div className="sm:col-span-2">
                     <a
-                      href={selectedEntrevista.googleMapsLink}
+                      href={mapsUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-[#004085] dark:text-blue-400 hover:underline break-all"
@@ -2500,7 +2526,8 @@ export default function EntrevistasPage() {
                       Abrir no Google Maps
                     </a>
                   </div>
-                )}
+                  );
+                })()}
               </div>
 
               <div className="mt-5 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
@@ -2867,7 +2894,7 @@ export default function EntrevistasPage() {
                           <div className="flex flex-wrap gap-2 shrink-0">
                             <button
                               type="button"
-                              onClick={() => void handleCopyContratoLink(item.link)}
+                              onClick={() => void handleCopyContratoLink(item)}
                               className="px-3 py-1.5 rounded-lg bg-[#004085] hover:bg-[#0056B3] text-white text-sm"
                             >
                               Copiar link

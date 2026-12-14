@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import PainelHeader from '../components/PainelHeader';
 import { AnimatedModal } from '../components/AnimatedModal';
 import ProtectedRoute from '../components/ProtectedRoute';
+import { safeWhatsAppUrl } from '../lib/safeExternalUrl';
 import { gruposService } from '../services/firebase';
 import { Grupo } from '../types/firebase';
 
@@ -115,7 +116,9 @@ export default function PainelGrupos() {
   };
 
   const openGrupo = (link: string) => {
-    window.open(link, '_blank');
+    const safe = safeWhatsAppUrl(link);
+    if (!safe) return;
+    window.open(safe, '_blank', 'noopener,noreferrer');
   };
 
   const copyLink = async (link: string) => {

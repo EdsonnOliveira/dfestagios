@@ -7,6 +7,13 @@ import {
   TERMOS_TITULO,
   VERSAO_TERMOS,
 } from '../constants/termosContratacao';
+import { toPublicClientView } from '../lib/studentPortal';
+import {
+  commitSignedAceite,
+  resolveSignedFormLink,
+} from '../lib/formLinkClient';
+import { isPanelAdminEmail } from '../constants/admin';
+import { useAuth } from '../hooks/useAuth';
 import { clientesService } from '../services/firebase';
 import {
   downloadBlobAsFile,
@@ -62,12 +69,19 @@ function hasAcceptedCurrentVersion(
 
 export default function AceiteTermosPage() {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const clienteIdRaw = useMemo(() => {
     const raw = router.query.clienteId;
     if (typeof raw === 'string') return raw;
     if (Array.isArray(raw)) return raw[0] ?? '';
     return '';
   }, [router.query.clienteId]);
+  const linkToken = useMemo(() => {
+    const raw = router.query.t;
+    if (typeof raw === 'string') return raw;
+    if (Array.isArray(raw)) return raw[0] ?? '';
+    return '';
+  }, [router.query.t]);
 
   const [cliente, setCliente] = useState<Cliente | null>(null);
   const [loading, setLoading] = useState(true);
@@ -81,6 +95,20 @@ export default function AceiteTermosPage() {
   const [lastPdfBlob, setLastPdfBlob] = useState<Blob | null>(null);
 
   const alreadyAccepted = hasAcceptedCurrentVersion(cliente?.termosAceite);
+  const isPanelUser = Boolean(user && isPanelAdminEmail(user.email));
+
+  const applyCliente = useCallback((data: Cliente) => {
+    setCliente(toPublicClientView(data));
+    if (data.responsavel?.trim()) {
+      setNomeSignatario(data.responsavel.trim());
+    }
+    if (data.responsavelCargo?.trim()) {
+      setCargoSignatario(data.responsavelCargo.trim());
+    }
+    if (data.email?.trim()) {
+      setEmailSignatario(data.email.trim());
+    }
+  }, []);
 
   const loadCliente = useCallback(async () => {
     if (!clienteIdRaw) {
@@ -91,34 +119,49 @@ export default function AceiteTermosPage() {
     setLoading(true);
     setLoadError('');
     try {
-      const data = await clientesService.getById(clienteIdRaw);
-      if (!data) {
-        setCliente(null);
-        setLoadError('Cliente não encontrado. Verifique o link e tente novamente.');
+      if (linkToken) {
+        const resolved = await resolveSignedFormLink({
+          token: linkToken,
+          clienteId: clienteIdRaw,
+        });
+        if (resolved.typ !== 'aceite') {
+          setCliente(null);
+          setLoadError('Link inválido. Solicite um novo link à DF Estágios.');
+          return;
+        }
+        applyCliente(resolved.cliente);
         return;
       }
-      setCliente(data);
-      if (data.responsavel?.trim()) {
-        setNomeSignatario(data.responsavel.trim());
+      if (isPanelUser) {
+        const data = await clientesService.getById(clienteIdRaw);
+        if (!data) {
+          setCliente(null);
+          setLoadError('Cliente não encontrado. Verifique o link e tente novamente.');
+          return;
+        }
+        applyCliente(data);
+        return;
       }
-      if (data.responsavelCargo?.trim()) {
-        setCargoSignatario(data.responsavelCargo.trim());
-      }
-      if (data.email?.trim()) {
-        setEmailSignatario(data.email.trim());
-      }
+      setCliente(null);
+      setLoadError(
+        'Link inválido ou expirado. Solicite um novo link assinado à DF Estágios.'
+      );
     } catch (error) {
       console.error(error);
-      setLoadError('Não foi possível carregar os dados. Tente novamente.');
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível carregar os dados. Tente novamente.'
+      );
     } finally {
       setLoading(false);
     }
-  }, [clienteIdRaw]);
+  }, [applyCliente, clienteIdRaw, isPanelUser, linkToken]);
 
   useEffect(() => {
-    if (!router.isReady) return;
+    if (!router.isReady || authLoading) return;
     void loadCliente();
-  }, [router.isReady, loadCliente]);
+  }, [router.isReady, authLoading, loadCliente]);
 
   const handleDownloadExisting = async () => {
     const path = cliente?.termosAceite?.pdfDrivePath?.trim();
@@ -139,7 +182,9 @@ export default function AceiteTermosPage() {
     }
     setDownloading(true);
     try {
-      const url = await driveStorageService.getSignedDownloadUrl(path);
+      const url = await driveStorageService.getSignedDownloadUrl(path, {
+        formLinkToken: linkToken || undefined,
+      });
       const res = await fetch(url);
       if (!res.ok) throw new Error('download failed');
       const blob = await res.blob();
@@ -191,6 +236,7 @@ export default function AceiteTermosPage() {
       });
 
       let pdfDrivePath: string | undefined;
+      let pdfDriveProof: string | undefined;
       if (getSupabaseBrowserClient()) {
         const fileName = `Aceite_Termos_${safeFileBaseName(cliente.nomeFantasia || cliente.razaoSocial)}.pdf`;
         const file = new File([pdfBlob], fileName, { type: 'application/pdf' });
@@ -201,7 +247,11 @@ export default function AceiteTermosPage() {
             void 0;
           }
         }
-        pdfDrivePath = await driveStorageService.upload('termo', file);
+        const uploaded = await driveStorageService.upload('termo', file, {
+          formLinkToken: linkToken || undefined,
+        });
+        pdfDrivePath = uploaded.path;
+        pdfDriveProof = uploaded.proof;
       }
 
       const termosAceite: ClienteTermosAceite = {
@@ -216,7 +266,22 @@ export default function AceiteTermosPage() {
         versaoTermos: VERSAO_TERMOS,
       };
 
-      await clientesService.update(cliente.id, { termosAceite });
+      if (linkToken) {
+        await commitSignedAceite({
+          token: linkToken,
+          termosAceite: {
+            ...termosAceite,
+            aceitoEm: aceitoEm.toISOString(),
+          },
+          ...(pdfDriveProof ? { pdfDriveProof } : {}),
+        });
+      } else if (isPanelUser) {
+        await clientesService.update(cliente.id, { termosAceite });
+      } else {
+        throw new Error(
+          'Link inválido ou expirado. Solicite um novo link à DF Estágios.'
+        );
+      }
       setCliente({ ...cliente, termosAceite });
       setLastPdfBlob(pdfBlob);
       downloadBlobAsFile(

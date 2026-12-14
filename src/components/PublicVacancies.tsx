@@ -16,7 +16,7 @@ export function usePublicVacancies() {
     let active = true;
     const load = async () => {
       try {
-        const data = await entrevistasService.getAll();
+        const data = await entrevistasService.getPublicVacancies();
         if (active) {
           setAll(data);
           setError(false);
@@ -32,7 +32,7 @@ export function usePublicVacancies() {
     const interval = window.setInterval(() => {
       setNow(new Date());
       void load();
-    }, 60_000);
+    }, 5 * 60_000);
     return () => {
       active = false;
       window.clearInterval(interval);

@@ -11,6 +11,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { assertPanelUser } from '../lib/panelAuth';
 import { getTodayIsoDate } from '../lib/relatorioAdministrativo';
 import type { RelatorioAdministrativoEvento } from '../types/firebase';
 
@@ -99,6 +100,7 @@ export const relatorioAdministrativoService = {
     dataInicio: string;
     dataRegistro?: string;
   }): Promise<RelatorioAdministrativoEvento | null> {
+    assertPanelUser();
     const dataRegistro = params.dataRegistro ?? getTodayIsoDate();
     const duplicado = await findEventoDuplicado(
       dataRegistro,
@@ -133,6 +135,7 @@ export const relatorioAdministrativoService = {
     haveraReposicao?: boolean | null;
     dataRegistro?: string;
   }): Promise<RelatorioAdministrativoEvento | null> {
+    assertPanelUser();
     const dataRegistro = params.dataRegistro ?? getTodayIsoDate();
     const duplicado = await findEventoDuplicado(
       dataRegistro,
@@ -181,6 +184,7 @@ export const relatorioAdministrativoService = {
     estagiarioId?: string;
     estagiarioNome: string;
   }): Promise<void> {
+    assertPanelUser();
     const q = query(
       collection(db, 'relatorioAdministrativoEventos'),
       where('clienteId', '==', params.clienteId),
@@ -214,8 +218,9 @@ export const relatorioAdministrativoService = {
     dataSaida?: string;
     dataRegistro?: string;
   }): Promise<void> {
+    assertPanelUser();
     const dataRegistro = params.dataRegistro ?? getTodayIsoDate();
-    const eventos = await this.getByDataRegistro(dataRegistro);
+    const eventos = await getEventosByDataRegistroRaw(dataRegistro);
     const match = eventos
       .filter(
         (item) =>
@@ -245,6 +250,7 @@ export const relatorioAdministrativoService = {
   },
 
   async getByDataRegistro(dataRegistro: string): Promise<RelatorioAdministrativoEvento[]> {
+    assertPanelUser();
     return getEventosByDataRegistroRaw(dataRegistro);
   },
 
@@ -252,6 +258,7 @@ export const relatorioAdministrativoService = {
     dataInicio: string,
     dataFim: string
   ): Promise<RelatorioAdministrativoEvento[]> {
+    assertPanelUser();
     const start = dataInicio.trim();
     const end = dataFim.trim();
     if (!start || !end) return [];
@@ -272,6 +279,7 @@ export const relatorioAdministrativoService = {
   },
 
   async getHistoricoDatas(limit = 90): Promise<string[]> {
+    assertPanelUser();
     const q = query(
       collection(db, 'relatorioAdministrativoEventos'),
       orderBy('dataRegistro', 'desc')
@@ -296,6 +304,7 @@ export const relatorioAdministrativoService = {
       haveraReposicao?: boolean | null;
     }
   ): Promise<void> {
+    assertPanelUser();
     const payload: Record<string, unknown> = {
       updatedAt: new Date(),
     };
@@ -307,10 +316,12 @@ export const relatorioAdministrativoService = {
   },
 
   async deleteEvento(eventoId: string): Promise<void> {
+    assertPanelUser();
     await deleteDoc(doc(db, 'relatorioAdministrativoEventos', eventoId));
   },
 
   async deleteEventosByDataRegistro(dataRegistro: string): Promise<number> {
+    assertPanelUser();
     const eventos = await getEventosByDataRegistroRaw(dataRegistro);
     if (eventos.length === 0) return 0;
     const batch = writeBatch(db);

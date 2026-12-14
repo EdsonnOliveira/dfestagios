@@ -6,12 +6,35 @@ import {
   setPersistence,
   signInWithEmailAndPassword,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { deleteObject, ref, uploadBytes } from 'firebase/storage';
 import { auth, db, storage } from '../lib/firebase';
 import { studentAuthEmail } from '../lib/studentAuth';
-import { estagiariosService } from './firebase';
 import type { Estagiario } from '../types/firebase';
+
+async function syncProfileViaApi(
+  cpf: string,
+  profile: Record<string, unknown>
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Não autenticado.');
+  const idToken = await user.getIdToken();
+  const res = await fetch('/api/student/sync-profile', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ cpf, profile }),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!res.ok || !body.ok) {
+    throw new Error(body.error || 'Não foi possível salvar o cadastro.');
+  }
+}
 
 type StudentProfile = Omit<
   Estagiario,
@@ -60,9 +83,32 @@ async function createOrRecoverAuth(
 }
 
 async function findProfilesByCpf(
-  cpf: string
+  cpf: string,
+  options?: { linkAuthUid?: boolean }
 ): Promise<{ fields: Partial<Estagiario>; matches: Estagiario[] }> {
-  const matches = await estagiariosService.getByCpf(cpf);
+  const user = auth.currentUser;
+  if (!user) return { fields: {}, matches: [] };
+  const idToken = await user.getIdToken();
+  const res = await fetch('/api/student-profile-by-cpf', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      cpf,
+      ...(options?.linkAuthUid ? { linkAuthUid: true } : {}),
+    }),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    matches?: Estagiario[];
+    error?: string;
+  };
+  if (!res.ok || !body.ok) {
+    throw new Error(body.error || 'Não foi possível consultar o CPF.');
+  }
+  const matches = Array.isArray(body.matches) ? body.matches : [];
   if (matches.length === 0) return { fields: {}, matches: [] };
   const latest = [...matches].sort(
     (a, b) => profileUpdatedTime(b.updatedAt) - profileUpdatedTime(a.updatedAt)
@@ -70,21 +116,6 @@ async function findProfilesByCpf(
   const { id, ...fields } = latest;
   void id;
   return { fields, matches };
-}
-
-async function linkAuthUidOnMatches(
-  matches: Estagiario[],
-  uid: string
-): Promise<void> {
-  await Promise.all(
-    matches
-      .filter((item) => item.id && item.id !== uid)
-      .map((item) =>
-        updateDoc(doc(db, 'estagiarios', item.id!), { authUid: uid }).catch(
-          () => undefined
-        )
-      )
-  );
 }
 
 export async function registerStudent(
@@ -111,24 +142,19 @@ export async function registerStudent(
       });
       uploaded = true;
     }
-    const { fields: existing, matches } = await findProfilesByCpf(
-      profile.cpf ?? ''
-    );
-    const now = new Date();
-    await setDoc(
-      doc(db, 'estagiarios', uid),
+    const { fields: existing } = await findProfilesByCpf(profile.cpf ?? '', {
+      linkAuthUid: true,
+    });
+    await syncProfileViaApi(
+      profile.cpf ?? '',
       withoutUndefined({
         ...existing,
         ...profile,
-        authUid: uid,
         ...(storagePath && resume
           ? { curriculoStoragePath: storagePath, curriculoNome: resume.name }
           : {}),
-        createdAt: existing.createdAt ?? now,
-        updatedAt: now,
-      })
+      }) as Record<string, unknown>
     );
-    await linkAuthUidOnMatches(matches, uid);
   } catch (error) {
     if (uploaded && fileRef) await deleteObject(fileRef).catch(() => undefined);
     if (isNewUser) await deleteUser(credential.user).catch(() => undefined);
@@ -139,17 +165,14 @@ export async function registerStudent(
 async function linkStudentProfileIfNeeded(cpf: string, uid: string): Promise<void> {
   const ownSnap = await getDoc(doc(db, 'estagiarios', uid));
   if (ownSnap.exists()) return;
-  const { fields, matches } = await findProfilesByCpf(cpf);
+  const { fields, matches } = await findProfilesByCpf(cpf, { linkAuthUid: true });
   if (matches.length === 0) return;
-  await setDoc(
-    doc(db, 'estagiarios', uid),
+  await syncProfileViaApi(
+    cpf,
     withoutUndefined({
       ...fields,
-      authUid: uid,
-      updatedAt: new Date(),
-    })
+    }) as Record<string, unknown>
   );
-  await linkAuthUidOnMatches(matches, uid);
 }
 
 export async function signInStudent(
@@ -185,6 +208,23 @@ export async function updateStudentProfile(
   data: StudentProfileUpdate,
   resume: File | null
 ): Promise<{ curriculoStoragePath?: string; curriculoNome?: string }> {
+  const currentUid = auth.currentUser?.uid;
+  if (!currentUid) {
+    throw new Error('Não autorizado a atualizar este perfil.');
+  }
+
+  const profileRef = doc(db, 'estagiarios', uid);
+  const profileSnap = await getDoc(profileRef);
+  if (!profileSnap.exists()) {
+    throw new Error('Cadastro não encontrado.');
+  }
+  const profileAuthUid = String(
+    (profileSnap.data() as { authUid?: string }).authUid ?? ''
+  );
+  if (uid !== currentUid && profileAuthUid !== currentUid) {
+    throw new Error('Não autorizado a atualizar este perfil.');
+  }
+
   const payload: Partial<Estagiario> = {
     nome: data.nome.trim(),
     email: data.email.trim(),
@@ -201,7 +241,7 @@ export async function updateStudentProfile(
 
   if (resume) {
     const extension = resume.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'docx';
-    const storagePath = `curriculos/${uid}/curriculo.${extension}`;
+    const storagePath = `curriculos/${currentUid}/curriculo.${extension}`;
     const fileRef = ref(storage, storagePath);
     await uploadBytes(fileRef, resume, {
       contentType:
@@ -214,7 +254,7 @@ export async function updateStudentProfile(
     payload.curriculoNome = resume.name;
   }
 
-  await updateDoc(doc(db, 'estagiarios', uid), {
+  await updateDoc(profileRef, {
     ...payload,
     updatedAt: new Date(),
   });

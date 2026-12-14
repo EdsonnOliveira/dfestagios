@@ -12,7 +12,9 @@ import {
   orderBy,
   Timestamp,
 } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { isPanelAdminEmail } from '../constants/admin';
+import { auth, db } from '../lib/firebase';
+import { assertPanelUser } from '../lib/panelAuth';
 import { DynamicForm, FormField, FormResponse } from '../types/firebase';
 
 const FORMS_COLLECTION = 'forms';
@@ -119,6 +121,7 @@ export const formsService = {
   },
 
   async getAll(): Promise<DynamicForm[]> {
+    assertPanelUser();
     const snapshot = await getDocs(collection(db, FORMS_COLLECTION));
     return snapshot.docs
       .map((item) => mapForm(item.id, item.data() as Record<string, unknown>))
@@ -126,6 +129,7 @@ export const formsService = {
   },
 
   async getById(id: string): Promise<DynamicForm | null> {
+    assertPanelUser();
     const snapshot = await getDoc(doc(db, FORMS_COLLECTION, id));
     if (!snapshot.exists()) return null;
     return mapForm(snapshot.id, snapshot.data() as Record<string, unknown>);
@@ -136,12 +140,18 @@ export const formsService = {
     const snapshot = await getDocs(q);
     if (snapshot.empty) return null;
     const item = snapshot.docs[0];
-    return mapForm(item.id, item.data() as Record<string, unknown>);
+    const form = mapForm(item.id, item.data() as Record<string, unknown>);
+    // Defense in depth — Rules also hide inactive forms from anon/student.
+    if (!form.isActive && !isPanelAdminEmail(auth.currentUser?.email)) {
+      return null;
+    }
+    return form;
   },
 
   async create(
     payload: Omit<DynamicForm, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<string> {
+    assertPanelUser();
     const now = Timestamp.now();
     const docRef = await addDoc(collection(db, FORMS_COLLECTION), {
       ...payload,
@@ -155,6 +165,7 @@ export const formsService = {
     id: string,
     payload: Partial<Omit<DynamicForm, 'id' | 'createdAt' | 'updatedAt'>>
   ): Promise<void> {
+    assertPanelUser();
     await updateDoc(doc(db, FORMS_COLLECTION, id), {
       ...payload,
       updatedAt: Timestamp.now(),
@@ -162,10 +173,12 @@ export const formsService = {
   },
 
   async delete(id: string): Promise<void> {
+    assertPanelUser();
     await deleteDoc(doc(db, FORMS_COLLECTION, id));
   },
 
   async listResponses(formId: string): Promise<FormResponse[]> {
+    assertPanelUser();
     const q = query(
       collection(db, RESPONSES_COLLECTION),
       where('formId', '==', formId),
@@ -207,18 +220,37 @@ export const formsService = {
       if (!name) return;
       sanitized[name] = value.trim().slice(0, 2000);
     });
-    const docRef = await addDoc(collection(db, RESPONSES_COLLECTION), {
-      formId: form.id,
-      formSlug: form.slug,
-      answers: sanitized,
-      createdAt: Timestamp.now(),
+    const res = await fetch('/api/forms/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        formId: form.id,
+        formSlug: form.slug,
+        answers: sanitized,
+      }),
     });
-    return docRef.id;
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      id?: string;
+      error?: string;
+    };
+    if (!res.ok || !body.ok || !body.id) {
+      throw new Error(body.error || 'Não foi possível enviar o formulário.');
+    }
+    return body.id;
   },
 
+  /**
+   * Seed/repair the escritorios form. Call only from authenticated admin UI
+   * (never from the public /escritorios landing).
+   */
   async ensureEscritoriosForm(): Promise<DynamicForm> {
     const existing = await this.getBySlug(ESCRITORIOS_SLUG);
     if (existing) return existing;
+
+    if (!isPanelAdminEmail(auth.currentUser?.email)) {
+      throw new Error('Formulário escritorios ainda não foi publicado.');
+    }
 
     const payload: Omit<DynamicForm, 'id' | 'createdAt' | 'updatedAt'> = {
       title: 'Escritórios — Solicite atendimento',

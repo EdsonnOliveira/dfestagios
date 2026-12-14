@@ -26,6 +26,12 @@ import {
 import { driveStorageService } from '../services/driveStorageService';
 import { getSupabaseBrowserClient } from '../lib/supabaseClient';
 import { useAuth } from '../hooks/useAuth';
+import {
+  commitSignedContrato,
+  resolveSignedFormLink,
+} from '../lib/formLinkClient';
+import { isPanelAdminEmail } from '../constants/admin';
+import { toPublicClientView } from '../lib/studentPortal';
 import { fetchCnpjInstituicaoEnsino } from '../services/brasilApiCnpj';
 import { fetchCepLookup } from '../services/viaCepService';
 import type { Cliente, Estagiario } from '../types/firebase';
@@ -371,7 +377,8 @@ const reqMark = (
 
 export default function FormularioContratoEstagio() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const isPanelUser = Boolean(user && isPanelAdminEmail(user.email));
   const [empresa, setEmpresa] = useState<Cliente | null>(null);
   const [selectedFilialId, setSelectedFilialId] = useState('');
   const [empresaLoading, setEmpresaLoading] = useState(false);
@@ -384,35 +391,93 @@ export default function FormularioContratoEstagio() {
   const uniCnpjLookupSeq = useRef(0);
   const [loadingCep, setLoadingCep] = useState(false);
   const lastCepFetched = useRef<string>('');
+  const [linkAccess, setLinkAccess] = useState<{
+    linkedToCliente: boolean;
+    freshEstagiario: boolean;
+    viaToken: boolean;
+  }>({ linkedToCliente: false, freshEstagiario: false, viaToken: false });
+  const existingContratoPathRef = useRef('');
+  const existingTermosPathRef = useRef('');
 
   useEffect(() => {
+    if (!router.isReady || authLoading) return;
     const cId = readFormLinkQueryParam(router.query, 'clienteId');
     const eId = readFormLinkQueryParam(router.query, 'estagiarioId');
     const fId = readFormLinkQueryParam(router.query, 'filialId');
+    const token = readFormLinkQueryParam(router.query, 't');
     if (!cId && !eId) return;
     let cancelled = false;
     setEmpresaLoading(true);
+    setLoadError(false);
     void (async () => {
       try {
-        const [c, e] = await Promise.all([
-          cId ? clientesService.getById(cId) : Promise.resolve(null),
-          eId ? estagiariosService.getById(eId) : Promise.resolve(null),
-        ]);
+        let c: Cliente | null = null;
+        let e: Estagiario | null = null;
+        let linkedToCliente = false;
+        let freshEstagiario = false;
+        let viaToken = false;
+        let resolvedFilial = fId;
+
+        if (token) {
+          const resolved = await resolveSignedFormLink({
+            token,
+            clienteId: cId || undefined,
+            estagiarioId: eId || undefined,
+          });
+          if (resolved.typ !== 'contrato') {
+            throw new Error('invalid_link');
+          }
+          c = resolved.cliente;
+          e = resolved.estagiario;
+          linkedToCliente = resolved.linkedToCliente;
+          freshEstagiario = resolved.freshEstagiario;
+          viaToken = true;
+          if (resolved.filialId) resolvedFilial = resolved.filialId;
+        } else if (isPanelUser) {
+          const [cDoc, eDoc] = await Promise.all([
+            cId ? clientesService.getById(cId) : Promise.resolve(null),
+            eId ? estagiariosService.getById(eId) : Promise.resolve(null),
+          ]);
+          c = cDoc;
+          e = eDoc;
+          linkedToCliente = Boolean(
+            e?.id && c?.estagiariosVinculados?.includes(e.id)
+          );
+          freshEstagiario = e ? isFreshContractLinkEstagiario(e) : false;
+          if (e && !freshEstagiario && cId && !linkedToCliente) {
+            throw new Error('invalid_link');
+          }
+        } else {
+          throw new Error('missing_token');
+        }
+
         if (cancelled) return;
-        if (c) setEmpresa(c);
+        if (c) setEmpresa(toPublicClientView(c));
         else if (cId) setLoadError(true);
         if (e) {
+          existingContratoPathRef.current =
+            e.contratoPdfDrivePath?.trim() || '';
+          existingTermosPathRef.current =
+            e.termosDireitosAceite?.pdfDrivePath?.trim() || '';
           setForm(estagiarioToFormState(e));
+        } else {
+          existingContratoPathRef.current = '';
+          existingTermosPathRef.current = '';
         }
+        setLinkAccess({ linkedToCliente, freshEstagiario, viaToken });
         const savedFilialId = e?.empresaFilialId?.trim() ?? '';
         const queryFilialExists = Boolean(
-          fId && c?.filiais?.some((f) => f.id === fId)
+          resolvedFilial && c?.filiais?.some((f) => f.id === resolvedFilial)
         );
         const savedFilialExists = Boolean(
           savedFilialId && c?.filiais?.some((f) => f.id === savedFilialId)
         );
         setSelectedFilialId(
-          queryFilialExists ? fId : savedFilialExists ? savedFilialId : ''
+          queryFilialExists
+            ? resolvedFilial
+            : savedFilialExists
+              ? savedFilialId
+              : ''
         );
       } catch {
         if (!cancelled) setLoadError(true);
@@ -423,7 +488,15 @@ export default function FormularioContratoEstagio() {
     return () => {
       cancelled = true;
     };
-  }, [router.isReady, router.query.clienteId, router.query.estagiarioId, router.query.filialId]);
+  }, [
+    authLoading,
+    isPanelUser,
+    router.isReady,
+    router.query.clienteId,
+    router.query.estagiarioId,
+    router.query.filialId,
+    router.query.t,
+  ]);
 
   const empresaContrato: EmpresaContratoDados | null = useMemo(() => {
     if (!empresa) return null;
@@ -616,15 +689,7 @@ export default function FormularioContratoEstagio() {
       return;
     }
 
-    let empresaSubmit = empresa;
-    if (!empresaSubmit) {
-      try {
-        empresaSubmit = await clientesService.getById(clienteIdRaw);
-        if (empresaSubmit) setEmpresa(empresaSubmit);
-      } catch {
-        empresaSubmit = null;
-      }
-    }
+    const empresaSubmit = empresa;
     const empresaContratoSubmit = empresaSubmit
       ? buildEmpresaContratoDados(empresaSubmit, selectedFilialId)
       : null;
@@ -632,6 +697,10 @@ export default function FormularioContratoEstagio() {
       toast.error(
         'Não foi possível carregar os dados da empresa. Verifique sua conexão ou peça um novo link à empresa.'
       );
+      return;
+    }
+    if (!linkAccess.viaToken && !isPanelUser) {
+      toast.error('Link inválido ou expirado. Solicite um novo link à DF Estágios.');
       return;
     }
 
@@ -747,49 +816,10 @@ export default function FormularioContratoEstagio() {
 
       let estagiarioIdResult: string;
       let deveRegistrarContrato = false;
-      const clienteDoc = await clientesService.getById(clienteIdRaw);
+      let vinculacaoId: string | undefined;
       const clienteNome =
-        clienteDoc?.nomeFantasia?.trim() || clienteDoc?.razaoSocial || '-';
-
-      if (estagiarioIdEdit) {
-        estagiarioIdResult = estagiarioIdEdit;
-        await estagiariosService.update(
-          estagiarioIdEdit,
-          dadosEstagiario as Partial<Estagiario>
-        );
-        const ja =
-          clienteDoc?.estagiariosVinculados?.includes(estagiarioIdEdit) ?? false;
-        if (!ja) {
-          await vinculacoesService.vincularEstagiario(
-            clienteIdRaw,
-            estagiarioIdEdit
-          );
-          deveRegistrarContrato = true;
-        }
-      } else {
-        estagiarioIdResult = await estagiariosService.add(
-          dadosEstagiario as Omit<Estagiario, 'id' | 'createdAt' | 'updatedAt'>
-        );
-        await vinculacoesService.vincularEstagiario(
-          clienteIdRaw,
-          estagiarioIdResult
-        );
-        deveRegistrarContrato = true;
-      }
-
-      if (deveRegistrarContrato) {
-        try {
-          await relatorioAdministrativoService.logContrato({
-            clienteId: clienteIdRaw,
-            clienteNome,
-            estagiarioId: estagiarioIdResult,
-            estagiarioNome: form.nomeCompleto.trim(),
-            dataInicio: form.dataInicioEstagio,
-          });
-        } catch (logError) {
-          console.error(logError);
-        }
-      }
+        empresaSubmit.nomeFantasia?.trim() || empresaSubmit.razaoSocial || '-';
+      const linkToken = readFormLinkQueryParam(router.query, 't');
 
       const blob = await generateTceDocxBlob(contractPayload);
       const contractBase = safeContractFileBaseName(form.nomeCompleto.trim());
@@ -829,60 +859,194 @@ export default function FormularioContratoEstagio() {
         type: 'application/pdf',
       });
 
+      let contratoPath = '';
+      let termosPath = '';
+      let contratoPdfDriveProof: string | undefined;
+      let termosPdfDriveProof: string | undefined;
       if (getSupabaseBrowserClient()) {
-        const anterior = await estagiariosService.getById(estagiarioIdResult);
-        if (anterior?.contratoPdfDrivePath) {
+        const previousContrato = existingContratoPathRef.current;
+        if (previousContrato) {
           try {
-            await driveStorageService.remove(anterior.contratoPdfDrivePath);
+            await driveStorageService.remove(previousContrato);
           } catch {
             void 0;
           }
         }
-        const caminho = await driveStorageService.upload('contrato', contractFile);
-        await estagiariosService.update(estagiarioIdResult, {
-          contratoPdfDrivePath: caminho
-        });
-        await vinculacoesService.setContractPath(estagiarioIdResult, caminho);
-
-        if (anterior?.termosDireitosAceite?.pdfDrivePath) {
-          try {
-            await driveStorageService.remove(
-              anterior.termosDireitosAceite.pdfDrivePath
-            );
-          } catch {
-            void 0;
-          }
-        }
-        const termosPath = await driveStorageService.upload('termo', termosFile);
-        await estagiariosService.update(estagiarioIdResult, {
-          termosDireitosAceite: {
-            aceito: true,
-            aceitoEm,
-            versaoTermos: VERSAO_TERMOS_ESTAGIARIO,
-            pdfDrivePath: termosPath,
-            ...(typeof navigator !== 'undefined' && navigator.userAgent
-              ? { userAgent: navigator.userAgent }
-              : {}),
-          },
-        });
-        await vinculacoesService.setTermosDireitosPath(
-          estagiarioIdResult,
-          termosPath
+        const contratoUpload = await driveStorageService.upload(
+          'contrato',
+          contractFile,
+          { formLinkToken: linkToken || undefined }
         );
-      } else {
-        await estagiariosService.update(estagiarioIdResult, {
-          termosDireitosAceite: {
-            aceito: true,
-            aceitoEm,
-            versaoTermos: VERSAO_TERMOS_ESTAGIARIO,
-            ...(typeof navigator !== 'undefined' && navigator.userAgent
-              ? { userAgent: navigator.userAgent }
-              : {}),
-          },
-        });
+        contratoPath = contratoUpload.path;
+        contratoPdfDriveProof = contratoUpload.proof;
+        existingContratoPathRef.current = contratoPath;
+
+        const previousTermos = existingTermosPathRef.current;
+        if (previousTermos) {
+          try {
+            await driveStorageService.remove(previousTermos);
+          } catch {
+            void 0;
+          }
+        }
+        const termosUpload = await driveStorageService.upload(
+          'termo',
+          termosFile,
+          { formLinkToken: linkToken || undefined }
+        );
+        termosPath = termosUpload.path;
+        termosPdfDriveProof = termosUpload.proof;
+        existingTermosPathRef.current = termosPath;
       }
 
-      await syncContratoPreenchidoStatus(estagiarioIdResult, clienteIdRaw);
+      const termosDireitosAceite = {
+        aceito: true,
+        aceitoEm,
+        versaoTermos: VERSAO_TERMOS_ESTAGIARIO,
+        ...(termosPath ? { pdfDrivePath: termosPath } : {}),
+        ...(typeof navigator !== 'undefined' && navigator.userAgent
+          ? { userAgent: navigator.userAgent }
+          : {}),
+      };
+
+      const estagiarioPayload = {
+        ...dadosEstagiario,
+        ...(contratoPath ? { contratoPdfDrivePath: contratoPath } : {}),
+        termosDireitosAceite,
+      };
+
+      if (linkAccess.viaToken) {
+        if (!linkToken) {
+          toast.error('Link inválido ou expirado. Solicite um novo link à DF Estágios.');
+          setSubmitting(false);
+          return;
+        }
+        const ja = linkAccess.linkedToCliente;
+        const fresh = linkAccess.freshEstagiario;
+        if (estagiarioIdEdit && !fresh && !ja) {
+          toast.error('Link inválido ou expirado. Solicite um novo link à DF Estágios.');
+          setSubmitting(false);
+          return;
+        }
+        const committed = await commitSignedContrato({
+          token: linkToken,
+          estagiario: estagiarioPayload,
+          ...(estagiarioIdEdit ? { estagiarioId: estagiarioIdEdit } : {}),
+          clienteNome,
+          registerContratoLog: !ja,
+          ...(contratoPdfDriveProof ? { contratoPdfDriveProof } : {}),
+          ...(termosPdfDriveProof ? { termosPdfDriveProof } : {}),
+        });
+        estagiarioIdResult = committed.estagiarioId;
+        vinculacaoId = committed.vinculacaoId;
+        if (committed.linked) {
+          setLinkAccess((prev) => ({ ...prev, linkedToCliente: true }));
+        }
+      } else if (isPanelUser) {
+        if (estagiarioIdEdit) {
+          const ja = linkAccess.linkedToCliente;
+          const fresh = linkAccess.freshEstagiario;
+          if (!fresh && !ja) {
+            toast.error('Link inválido ou expirado. Solicite um novo link à DF Estágios.');
+            setSubmitting(false);
+            return;
+          }
+          estagiarioIdResult = estagiarioIdEdit;
+          await estagiariosService.update(
+            estagiarioIdEdit,
+            estagiarioPayload as Partial<Estagiario>
+          );
+          if (!ja) {
+            vinculacaoId = await vinculacoesService.vincularEstagiario(
+              clienteIdRaw,
+              estagiarioIdEdit
+            );
+            deveRegistrarContrato = true;
+            setLinkAccess((prev) => ({ ...prev, linkedToCliente: true }));
+          } else if (vinculacaoId || contratoPath || termosPath) {
+            if (contratoPath) {
+              await vinculacoesService.setContractPath(
+                estagiarioIdResult,
+                contratoPath,
+                vinculacaoId
+              );
+            }
+            if (termosPath) {
+              await vinculacoesService.setTermosDireitosPath(
+                estagiarioIdResult,
+                termosPath,
+                vinculacaoId
+              );
+            }
+          }
+        } else {
+          estagiarioIdResult = await estagiariosService.add(
+            estagiarioPayload as Omit<Estagiario, 'id' | 'createdAt' | 'updatedAt'>
+          );
+          vinculacaoId = await vinculacoesService.vincularEstagiario(
+            clienteIdRaw,
+            estagiarioIdResult
+          );
+          deveRegistrarContrato = true;
+        }
+
+        if (deveRegistrarContrato) {
+          try {
+            await relatorioAdministrativoService.logContrato({
+              clienteId: clienteIdRaw,
+              clienteNome,
+              estagiarioId: estagiarioIdResult,
+              estagiarioNome: form.nomeCompleto.trim(),
+              dataInicio: form.dataInicioEstagio,
+            });
+          } catch (logError) {
+            console.error(logError);
+          }
+        }
+
+        if (contratoPath && !vinculacaoId) {
+          try {
+            await vinculacoesService.setContractPath(
+              estagiarioIdResult,
+              contratoPath
+            );
+          } catch (pathError) {
+            console.error(pathError);
+          }
+        } else if (contratoPath && vinculacaoId) {
+          await vinculacoesService.setContractPath(
+            estagiarioIdResult,
+            contratoPath,
+            vinculacaoId
+          );
+        }
+        if (termosPath && vinculacaoId) {
+          await vinculacoesService.setTermosDireitosPath(
+            estagiarioIdResult,
+            termosPath,
+            vinculacaoId
+          );
+        } else if (termosPath) {
+          try {
+            await vinculacoesService.setTermosDireitosPath(
+              estagiarioIdResult,
+              termosPath
+            );
+          } catch (pathError) {
+            console.error(pathError);
+          }
+        }
+
+        try {
+          await syncContratoPreenchidoStatus(estagiarioIdResult, clienteIdRaw);
+        } catch (syncError) {
+          console.error(syncError);
+        }
+      } else {
+        toast.error('Link inválido ou expirado. Solicite um novo link à DF Estágios.');
+        setSubmitting(false);
+        return;
+      }
 
       toast.success(
         estagiarioIdEdit
