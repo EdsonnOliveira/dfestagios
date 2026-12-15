@@ -1,5 +1,15 @@
 import type { NextConfig } from "next";
 
+function supabaseFrameOrigin(): string {
+  const raw = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  if (!raw) return "https://*.supabase.co";
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return "https://*.supabase.co";
+  }
+}
+
 const nextConfig: NextConfig = {
   ...(process.env.GIT_BUILD_DIST_DIR
     ? { distDir: process.env.GIT_BUILD_DIST_DIR }
@@ -7,6 +17,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   trailingSlash: true,
   async headers() {
+    const supabaseOrigin = supabaseFrameOrigin();
     return [
       {
         source: "/:path*",
@@ -35,7 +46,8 @@ const nextConfig: NextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
               "connect-src 'self' https: wss:",
-              "frame-src 'self' https://*.firebaseapp.com https://*.googleapis.com https://www.google.com https://www.gstatic.com",
+              // Office Online embeds DOCX previews; Supabase signed URLs for PDF iframes
+              `frame-src 'self' https://*.firebaseapp.com https://*.googleapis.com https://www.google.com https://www.gstatic.com https://view.officeapps.live.com https://*.officeapps.live.com ${supabaseOrigin}`,
               "media-src 'self' blob:",
               "worker-src 'self' blob:",
             ].join("; "),

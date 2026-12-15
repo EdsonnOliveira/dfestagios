@@ -217,6 +217,10 @@ export default function ClienteDetalhes() {
     null
   );
   const [loadingCancelReposicao, setLoadingCancelReposicao] = useState(false);
+  const [showRevincularReposicaoModal, setShowRevincularReposicaoModal] = useState(false);
+  const [reposicaoParaRevincular, setReposicaoParaRevincular] =
+    useState<ReposicaoPendente | null>(null);
+  const [loadingRevincularReposicao, setLoadingRevincularReposicao] = useState(false);
   const [loadingCadastrar, setLoadingCadastrar] = useState(false);
   const [loadingMensalidade, setLoadingMensalidade] = useState(false);
   const [activeTab, setActiveTab] = useState<
@@ -2120,6 +2124,114 @@ export default function ClienteDetalhes() {
       toast.error('Erro ao cancelar reposição pendente. Tente novamente.');
     } finally {
       setLoadingCancelReposicao(false);
+    }
+  };
+
+  const handleOpenRevincularReposicaoModal = (reposicao: ReposicaoPendente) => {
+    if (!reposicao.estagiarioId?.trim()) {
+      toast.error(
+        'Esta reposição não tem o estagiário anterior registrado. Use Vincular existente.'
+      );
+      fecharMenu();
+      return;
+    }
+    setReposicaoParaRevincular(reposicao);
+    setShowRevincularReposicaoModal(true);
+    fecharMenu();
+  };
+
+  const handleCloseRevincularReposicaoModal = () => {
+    if (loadingRevincularReposicao) return;
+    setShowRevincularReposicaoModal(false);
+    setReposicaoParaRevincular(null);
+  };
+
+  const executarRevincularReposicao = async () => {
+    if (!reposicaoParaRevincular?.id || !id || !cliente || loadingRevincularReposicao) {
+      return;
+    }
+    const estagiarioId = reposicaoParaRevincular.estagiarioId?.trim();
+    if (!estagiarioId) {
+      toast.error(
+        'Esta reposição não tem o estagiário anterior registrado. Use Vincular existente.'
+      );
+      return;
+    }
+
+    try {
+      setLoadingRevincularReposicao(true);
+      const { companyEntryDate } =
+        await vinculacoesService.revincularEstagiarioAposReposicao(
+          id as string,
+          reposicaoParaRevincular
+        );
+
+      setCliente((prev) =>
+        prev
+          ? {
+              ...prev,
+              reposicoesPendentes: (prev.reposicoesPendentes ?? []).filter(
+                (item) => item.id !== reposicaoParaRevincular.id
+              ),
+            }
+          : null
+      );
+
+      let estagiario =
+        todosEstagiarios.find((item) => item.id === estagiarioId) ??
+        estagiariosDisponiveis.find((item) => item.id === estagiarioId) ??
+        null;
+      if (!estagiario) {
+        estagiario = await estagiariosService.getById(estagiarioId);
+      }
+      if (estagiario) {
+        const resolved = estagiario;
+        const entry: EstagiarioWithCompanyEntry = {
+          ...resolved,
+          companyEntryDate,
+        };
+        setEstagiarios((prev) =>
+          prev.some((item) => item.id === estagiarioId) ? prev : [...prev, entry]
+        );
+        setTodosEstagiarios((prev) =>
+          prev.some((item) => item.id === estagiarioId) ? prev : [...prev, resolved]
+        );
+        setEstagiariosDisponiveis((prev) =>
+          prev.filter((item) => item.id !== estagiarioId)
+        );
+        setEstagiariosFiltrados((prev) =>
+          prev.filter((item) => item.id !== estagiarioId)
+        );
+      } else {
+        await loadCliente();
+        const vinculados = await vinculacoesService.getEstagiariosVinculados(
+          id as string
+        );
+        setEstagiarios(vinculados);
+      }
+
+      try {
+        await relatorioAdministrativoService.clearReposicaoPendenteNoRelatorio({
+          clienteId: id as string,
+          estagiarioId,
+          estagiarioNome: reposicaoParaRevincular.estagiarioNome,
+        });
+      } catch (logError) {
+        console.error(logError);
+      }
+
+      setShowRevincularReposicaoModal(false);
+      setReposicaoParaRevincular(null);
+      toast.success('Estagiário vinculado novamente com os dados anteriores.');
+    } catch (error) {
+      console.error(error);
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Erro ao vincular novamente. Tente novamente.';
+      toast.error(message);
+    } finally {
+      setLoadingRevincularReposicao(false);
     }
   };
 
@@ -4268,7 +4380,7 @@ export default function ClienteDetalhes() {
                                   onClick={(e) =>
                                     toggleMenu(reposicaoRowMenuId(reposicao.id), e, {
                                       width: 224,
-                                      height: 56,
+                                      height: 96,
                                     })
                                   }
                                 >
@@ -4280,7 +4392,7 @@ export default function ClienteDetalhes() {
                                           e.stopPropagation();
                                           toggleMenu(reposicaoRowMenuId(reposicao.id), e, {
                                             width: 224,
-                                            height: 56,
+                                            height: 96,
                                           });
                                         }}
                                         className="menu-button p-2 text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 rounded-full hover:bg-amber-100 dark:hover:bg-amber-900/40"
@@ -4301,6 +4413,19 @@ export default function ClienteDetalhes() {
                                           }}
                                         >
                                           <div className="py-1">
+                                            <button
+                                              type="button"
+                                              className="block w-full text-left px-4 py-2 text-sm text-emerald-700 dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                              disabled={
+                                                loadingRevincularReposicao ||
+                                                !reposicao.estagiarioId?.trim()
+                                              }
+                                              onClick={() =>
+                                                handleOpenRevincularReposicaoModal(reposicao)
+                                              }
+                                            >
+                                              Vincular novamente
+                                            </button>
                                             <button
                                               type="button"
                                               className="block w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -5549,6 +5674,61 @@ export default function ClienteDetalhes() {
                   type="button"
                   onClick={handleCloseCancelReposicaoModal}
                   disabled={loadingCancelReposicao}
+                  className="w-full px-4 py-2 text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Voltar
+                </button>
+              </div>
+            </div>
+          </AnimatedModal>
+
+          <AnimatedModal
+            open={showRevincularReposicaoModal}
+            onClose={handleCloseRevincularReposicaoModal}
+          >
+            <div className="bg-white dark:bg-slate-800 rounded-lg p-6 w-full max-w-md mx-4 transition-colors">
+              <div className="flex justify-between items-center mb-4">
+                <h3 className="text-lg font-bold text-[#004085] dark:text-blue-400">
+                  Vincular novamente
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleCloseRevincularReposicaoModal}
+                  disabled={loadingRevincularReposicao}
+                  className="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              <p className="text-sm text-gray-700 dark:text-gray-300 mb-2">
+                Estagiário:{' '}
+                <span className="font-semibold text-gray-900 dark:text-gray-100">
+                  {reposicaoParaRevincular?.estagiarioNome}
+                </span>
+              </p>
+              <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
+                Religa com os mesmos dados da vinculação anterior (data de entrada, filial, contrato)
+                e remove a vaga de aguardando reposição.
+              </p>
+
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  onClick={() => void executarRevincularReposicao()}
+                  disabled={loadingRevincularReposicao}
+                  className="w-full px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {loadingRevincularReposicao
+                    ? 'Vinculando...'
+                    : 'Sim, vincular novamente'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloseRevincularReposicaoModal}
+                  disabled={loadingRevincularReposicao}
                   className="w-full px-4 py-2 text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Voltar

@@ -813,6 +813,155 @@ export const vinculacoesService = {
     }
   },
 
+  /**
+   * Reabre o vínculo do mesmo estagiário após "Aguardando reposição",
+   * reativando a última vinculação inativa (mesmos dados) e removendo a vaga pendente.
+   */
+  async revincularEstagiarioAposReposicao(
+    clienteId: string,
+    reposicao: ReposicaoPendente
+  ): Promise<{ vinculacaoId: string; companyEntryDate: Date | null }> {
+    await assertPanelUser();
+    const estagiarioId = reposicao.estagiarioId?.trim();
+    const reposicaoId = reposicao.id?.trim();
+    if (!estagiarioId) {
+      throw new Error('Reposição sem estagiário vinculado para religar.');
+    }
+    if (!reposicaoId) {
+      throw new Error('Reposição pendente inválida.');
+    }
+
+    const clienteRef = doc(db, 'clientes', clienteId);
+    const clienteSnap = await getDoc(clienteRef);
+    if (!clienteSnap.exists()) {
+      throw new Error('Cliente não encontrado.');
+    }
+    const clienteData = clienteSnap.data() as Cliente;
+    const pending = clienteData.reposicoesPendentes ?? [];
+    if (!pending.some((item) => item.id === reposicaoId)) {
+      throw new Error('Reposição pendente não encontrada.');
+    }
+
+    const activeQ = query(
+      collection(db, 'vinculacoes'),
+      where('clienteId', '==', clienteId),
+      where('estagiarioId', '==', estagiarioId),
+      where('status', '==', 'ativo')
+    );
+    const activeSnap = await getDocs(activeQ);
+    if (!activeSnap.empty) {
+      throw new Error('Este estagiário já está vinculado a este cliente.');
+    }
+
+    const inactiveQ = query(
+      collection(db, 'vinculacoes'),
+      where('clienteId', '==', clienteId),
+      where('estagiarioId', '==', estagiarioId),
+      where('status', '==', 'inativo')
+    );
+    const inactiveSnap = await getDocs(inactiveQ);
+    const now = new Date();
+    let vinculacaoId = '';
+    let companyEntryDate: Date | null = null;
+    let reactivatedExisting = false;
+
+    if (!inactiveSnap.empty) {
+      const sorted = [...inactiveSnap.docs].sort((a, b) => {
+        const aTime =
+          parseFirestoreDate(a.data().updatedAt)?.getTime() ??
+          parseFirestoreDate(a.data().dataVinculacao)?.getTime() ??
+          0;
+        const bTime =
+          parseFirestoreDate(b.data().updatedAt)?.getTime() ??
+          parseFirestoreDate(b.data().dataVinculacao)?.getTime() ??
+          0;
+        return bTime - aTime;
+      });
+      const latest = sorted[0];
+      vinculacaoId = latest.id;
+      companyEntryDate = parseFirestoreDate(latest.data().dataVinculacao);
+      await updateDoc(doc(db, 'vinculacoes', vinculacaoId), {
+        status: 'ativo',
+        updatedAt: now,
+      });
+      reactivatedExisting = true;
+    } else {
+      const estagiario = await estagiariosService.getById(estagiarioId);
+      const empresaFilialId =
+        reposicao.filialId?.trim() || estagiario?.empresaFilialId?.trim() || '';
+      const contratoPdfDrivePath = estagiario?.contratoPdfDrivePath?.trim() || '';
+      const termosDireitosPdfDrivePath =
+        estagiario?.termosDireitosAceite?.pdfDrivePath?.trim() || '';
+      const dataVinculacao =
+        parseFirestoreDate(estagiario?.estagioDataInicio) ?? now;
+      companyEntryDate = dataVinculacao;
+      const docRef = await addDoc(collection(db, 'vinculacoes'), {
+        clienteId,
+        estagiarioId,
+        dataVinculacao,
+        status: 'ativo',
+        ...(contratoPdfDrivePath ? { contratoPdfDrivePath } : {}),
+        ...(termosDireitosPdfDrivePath ? { termosDireitosPdfDrivePath } : {}),
+        createdAt: now,
+        updatedAt: now,
+      });
+      vinculacaoId = docRef.id;
+      if (empresaFilialId && !estagiario?.empresaFilialId?.trim()) {
+        await estagiariosService.update(estagiarioId, { empresaFilialId });
+      }
+    }
+
+    const filialId = reposicao.filialId?.trim();
+    if (filialId && reactivatedExisting) {
+      const estagiario = await estagiariosService.getById(estagiarioId);
+      if (estagiario && !estagiario.empresaFilialId?.trim()) {
+        await estagiariosService.update(estagiarioId, { empresaFilialId: filialId });
+      }
+    }
+
+    const rollbackVinculacao = async () => {
+      try {
+        if (reactivatedExisting) {
+          await updateDoc(doc(db, 'vinculacoes', vinculacaoId), {
+            status: 'inativo',
+            updatedAt: new Date(),
+          });
+        } else {
+          await deleteDoc(doc(db, 'vinculacoes', vinculacaoId));
+        }
+      } catch (rollbackError) {
+        console.error('Falha ao reverter vinculação após erro no cliente:', rollbackError);
+      }
+    };
+
+    // Releitura para não sobrescrever outras alterações em reposicoesPendentes.
+    const freshClienteSnap = await getDoc(clienteRef);
+    if (!freshClienteSnap.exists()) {
+      await rollbackVinculacao();
+      throw new Error('Cliente não encontrado.');
+    }
+    const freshPending =
+      (freshClienteSnap.data() as Cliente).reposicoesPendentes ?? [];
+    if (!freshPending.some((item) => item.id === reposicaoId)) {
+      await rollbackVinculacao();
+      throw new Error('Reposição pendente não encontrada.');
+    }
+
+    try {
+      await updateDoc(clienteRef, {
+        estagiariosVinculados: arrayUnion(estagiarioId),
+        reposicoesPendentes: freshPending.filter((item) => item.id !== reposicaoId),
+        updatedAt: now,
+      });
+    } catch (error) {
+      await rollbackVinculacao();
+      throw error;
+    }
+    invalidateCollection(FIRESTORE_CACHE_KEYS.clientes);
+
+    return { vinculacaoId, companyEntryDate };
+  },
+
   async getEstagiariosVinculados(clienteId: string): Promise<EstagiarioWithCompanyEntry[]> {
     await assertPanelUser();
     try {
