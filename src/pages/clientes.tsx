@@ -162,9 +162,6 @@ export default function Clientes() {
 
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [mensalidades, setMensalidades] = useState<Mensalidade[]>([]);
-  const [clienteIdsComMensalidade, setClienteIdsComMensalidade] = useState<Set<string>>(
-    () => new Set()
-  );
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -500,9 +497,6 @@ export default function Clientes() {
       ]);
       setClientes(data);
       setMensalidades(mensalidades);
-      setClienteIdsComMensalidade(
-        new Set(mensalidades.map((m) => m.clienteId).filter((id): id is string => Boolean(id)))
-      );
     } catch (error) {
       console.error('Erro ao carregar clientes:', error);
       if (!toastFirestoreQuota(error)) {
@@ -774,7 +768,9 @@ export default function Clientes() {
       }
       if (filtroMensalidade) {
         const mensalidadeText =
-          filtroMensalidade === 'com-mensalidade' ? 'Com mensalidade' : 'Sem mensalidade';
+          filtroMensalidade === 'com-mensalidade'
+            ? 'Com mensalidade em aberto'
+            : 'Sem mensalidade em aberto';
         filtrosAplicados.push(`Mensalidade: "${mensalidadeText}"`);
       }
 
@@ -950,16 +946,6 @@ export default function Clientes() {
     return trimmed.split(/\s+/)[0];
   }, []);
 
-  const clienteTemMensalidade = useCallback(
-    (cliente: Cliente) => {
-      const valorCadastro =
-        parseFloat(String(cliente.valor || '').replace(/[^\d,]/g, '').replace(',', '.')) || 0;
-      if (valorCadastro > 0) return true;
-      return Boolean(cliente.id && clienteIdsComMensalidade.has(cliente.id));
-    },
-    [clienteIdsComMensalidade]
-  );
-
   const mensalidadesPorCliente = useMemo(() => {
     const map = new Map<string, Mensalidade[]>();
     mensalidades.forEach((item) => {
@@ -973,6 +959,15 @@ export default function Clientes() {
     });
     return map;
   }, [mensalidades]);
+
+  const clienteTemMensalidadeAberta = useCallback(
+    (cliente: Cliente) => {
+      if (!cliente.id) return false;
+      const list = mensalidadesPorCliente.get(cliente.id);
+      return Boolean(list?.some((m) => m.status !== 'pago'));
+    },
+    [mensalidadesPorCliente]
+  );
 
   const clienteTemDivergenciaQuadro = useCallback(
     (cliente: Cliente) => {
@@ -1027,11 +1022,11 @@ export default function Clientes() {
         filtroFichaRescisao === '' ||
         (filtroFichaRescisao === 'pendente' && temFichaPendente) ||
         (filtroFichaRescisao === 'concluida' && temFichaConcluida);
-      const temMensalidade = clienteTemMensalidade(cliente);
+      const temMensalidadeAberta = clienteTemMensalidadeAberta(cliente);
       const matchMensalidade =
         filtroMensalidade === '' ||
-        (filtroMensalidade === 'com-mensalidade' && temMensalidade) ||
-        (filtroMensalidade === 'sem-mensalidade' && !temMensalidade);
+        (filtroMensalidade === 'com-mensalidade' && temMensalidadeAberta) ||
+        (filtroMensalidade === 'sem-mensalidade' && !temMensalidadeAberta);
       const temDivergencia = clienteTemDivergenciaQuadro(cliente);
       const temValidacaoQuadro = shouldValidateMensalidadeQuadro(
         cliente.valorPorEstagiario,
@@ -1612,7 +1607,7 @@ export default function Clientes() {
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Tem Mensalidade
+                  Mensalidade em aberto
                 </label>
                 <select
                   value={filtroMensalidade}
