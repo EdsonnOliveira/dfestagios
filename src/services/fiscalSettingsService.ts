@@ -97,7 +97,7 @@ export function buildIdDps(
 
 export const fiscalSettingsService = {
   async get(): Promise<FiscalSettings> {
-    assertPanelUser();
+    await assertPanelUser();
     const ref = doc(db, 'fiscalSettings', SETTINGS_DOC_ID);
     const snap = await getDoc(ref);
     if (!snap.exists()) {
@@ -143,7 +143,7 @@ export const fiscalSettingsService = {
     idDps: string;
     settings: FiscalSettings;
   }> {
-    assertPanelUser();
+    await assertPanelUser();
     const ref = doc(db, 'fiscalSettings', SETTINGS_DOC_ID);
     return runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);

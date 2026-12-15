@@ -64,7 +64,7 @@ export const driveStorageService = {
     const contentBase64 = await fileToBase64(file);
 
     if (isPanelAdminEmail(auth.currentUser?.email)) {
-      assertPanelUser();
+      await assertPanelUser();
       const headers = {
         'Content-Type': 'application/json',
         ...(await authHeader()),
@@ -122,7 +122,7 @@ export const driveStorageService = {
   },
 
   async listAll(): Promise<DriveFileRow[]> {
-    assertPanelUser();
+    await assertPanelUser();
     const headers = await authHeader();
     const res = await fetch('/api/drive/list', { headers });
     const body = (await res.json().catch(() => ({}))) as {
@@ -184,7 +184,7 @@ export const driveStorageService = {
       // Public forms cannot delete; leave orphan and overwrite via new UUID path.
       return;
     }
-    assertPanelUser();
+    await assertPanelUser();
     const headers = {
       'Content-Type': 'application/json',
       ...(await authHeader()),

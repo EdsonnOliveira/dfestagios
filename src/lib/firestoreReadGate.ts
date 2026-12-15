@@ -75,22 +75,19 @@ function knownKeys(): Set<string> {
   return keys;
 }
 
-/** Deep-ish clone so callers cannot mutate shared cache entries. */
 function asSafeResult<T>(data: T): T {
-  if (typeof structuredClone === 'function') {
-    try {
-      return structuredClone(data);
-    } catch {
-      // Fall through for non-cloneable values (rare for Firestore DTOs).
-    }
-  }
   if (Array.isArray(data)) {
-    return data.map((item) =>
-      item && typeof item === 'object' ? { ...item } : item
-    ) as T;
+    return data.map((item) => asSafeResult(item)) as T;
   }
   if (data && typeof data === 'object') {
-    return { ...(data as object) } as T;
+    const proto = Object.getPrototypeOf(data);
+    if (proto === Object.prototype || proto === null) {
+      const out: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+        out[key] = asSafeResult(value);
+      }
+      return out as T;
+    }
   }
   return data;
 }

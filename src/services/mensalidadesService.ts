@@ -29,7 +29,7 @@ export interface Mensalidade {
 export const mensalidadesService = {
   // Criar nova mensalidade
   async create(mensalidade: Omit<Mensalidade, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       const docRef = await addDoc(collection(db, 'mensalidades'), {
         ...mensalidade,
@@ -51,7 +51,7 @@ export const mensalidadesService = {
 
   // Buscar todas as mensalidades
   async getAll(): Promise<Mensalidade[]> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       return await getCachedCollection(FIRESTORE_CACHE_KEYS.mensalidades, async () => {
         const querySnapshot = await getDocs(collection(db, 'mensalidades'));
@@ -93,7 +93,7 @@ export const mensalidadesService = {
 
   // Buscar mensalidades por cliente
   async getByCliente(clienteId: string): Promise<Mensalidade[]> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       return await gatedRead(`mensalidades:cliente:${clienteId}`, async () => {
         const q = query(
@@ -140,7 +140,7 @@ export const mensalidadesService = {
 
   // Buscar mensalidades por status
   async getByStatus(status: 'pago' | 'vencido' | 'aberto'): Promise<Mensalidade[]> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       const q = query(
         collection(db, 'mensalidades'),
@@ -185,7 +185,7 @@ export const mensalidadesService = {
 
   // Atualizar mensalidade
   async update(id: string, updates: Partial<Mensalidade>): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       const mensalidadeRef = doc(db, 'mensalidades', id);
       const updateData: Partial<Mensalidade> = {
@@ -211,7 +211,7 @@ export const mensalidadesService = {
 
   // Marcar como pago
   async marcarComoPago(id: string, dataPagamento?: Date, formaPagamento?: 'pix' | 'boleto'): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       const mensalidadeRef = doc(db, 'mensalidades', id);
       const updateData: any = {
@@ -234,7 +234,7 @@ export const mensalidadesService = {
 
   // Marcar como não pago
   async marcarComoNaoPago(id: string): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       const mensalidadeRef = doc(db, 'mensalidades', id);
       const snap = await getDoc(mensalidadeRef);
@@ -264,7 +264,7 @@ export const mensalidadesService = {
 
   // Deletar mensalidade
   async delete(id: string): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       await deleteDoc(doc(db, 'mensalidades', id));
       invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
@@ -276,7 +276,7 @@ export const mensalidadesService = {
 
   // Excluir todas as mensalidades abertas de um cliente
   async deleteMensalidadesAbertasByCliente(clienteId: string): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       // Buscar todas as mensalidades abertas do cliente
       const q = query(

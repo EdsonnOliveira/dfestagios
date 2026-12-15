@@ -1,10 +1,10 @@
 import { isPanelAdminEmail } from '../constants/admin';
 import { auth } from './firebase';
 
-/** Defense-in-depth for panel-only Firestore helpers (Rules remain the real boundary). */
-export function assertPanelUser(
+export async function assertPanelUser(
   message = 'Acesso restrito ao painel administrativo.'
-): void {
+): Promise<void> {
+  await auth.authStateReady();
   const user = auth.currentUser;
   if (!user || !isPanelAdminEmail(user.email)) {
     throw new Error(message);

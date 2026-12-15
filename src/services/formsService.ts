@@ -121,7 +121,7 @@ export const formsService = {
   },
 
   async getAll(): Promise<DynamicForm[]> {
-    assertPanelUser();
+    await assertPanelUser();
     const snapshot = await getDocs(collection(db, FORMS_COLLECTION));
     return snapshot.docs
       .map((item) => mapForm(item.id, item.data() as Record<string, unknown>))
@@ -129,7 +129,7 @@ export const formsService = {
   },
 
   async getById(id: string): Promise<DynamicForm | null> {
-    assertPanelUser();
+    await assertPanelUser();
     const snapshot = await getDoc(doc(db, FORMS_COLLECTION, id));
     if (!snapshot.exists()) return null;
     return mapForm(snapshot.id, snapshot.data() as Record<string, unknown>);
@@ -151,7 +151,7 @@ export const formsService = {
   async create(
     payload: Omit<DynamicForm, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<string> {
-    assertPanelUser();
+    await assertPanelUser();
     const now = Timestamp.now();
     const docRef = await addDoc(collection(db, FORMS_COLLECTION), {
       ...payload,
@@ -165,7 +165,7 @@ export const formsService = {
     id: string,
     payload: Partial<Omit<DynamicForm, 'id' | 'createdAt' | 'updatedAt'>>
   ): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     await updateDoc(doc(db, FORMS_COLLECTION, id), {
       ...payload,
       updatedAt: Timestamp.now(),
@@ -173,12 +173,12 @@ export const formsService = {
   },
 
   async delete(id: string): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     await deleteDoc(doc(db, FORMS_COLLECTION, id));
   },
 
   async listResponses(formId: string): Promise<FormResponse[]> {
-    assertPanelUser();
+    await assertPanelUser();
     const q = query(
       collection(db, RESPONSES_COLLECTION),
       where('formId', '==', formId),

@@ -69,7 +69,7 @@ function mapEmission(
 
 export const nfseService = {
   async getByCliente(clienteId: string): Promise<NfseEmission[]> {
-    assertPanelUser();
+    await assertPanelUser();
     const q = query(
       collection(db, 'nfseEmissions'),
       where('clienteId', '==', clienteId)
@@ -86,7 +86,7 @@ export const nfseService = {
   async getActiveByMensalidadeId(
     mensalidadeId: string
   ): Promise<NfseEmission | null> {
-    assertPanelUser();
+    await assertPanelUser();
     const fixedRef = doc(
       db,
       'nfseEmissions',
@@ -120,7 +120,7 @@ export const nfseService = {
   async create(
     data: Omit<NfseEmission, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<string> {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = await addDoc(collection(db, 'nfseEmissions'), {
       ...data,
       mensalidadeId: data.mensalidadeId ?? null,
@@ -136,7 +136,7 @@ export const nfseService = {
     mensalidadeId: string,
     data: Omit<NfseEmission, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<{ id: string; created: boolean; existing?: NfseEmission }> {
-    assertPanelUser();
+    await assertPanelUser();
     const ref = doc(
       db,
       'nfseEmissions',
@@ -175,7 +175,7 @@ export const nfseService = {
     status: NfseStatus,
     chaveAcesso?: string
   ): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     const ref = doc(db, 'nfseEmissions', id);
     await updateDoc(ref, {
       status,
@@ -188,7 +188,7 @@ export const nfseService = {
     id: string,
     emailStatus: NfseEmailStatus
   ): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     const ref = doc(db, 'nfseEmissions', id);
     await updateDoc(ref, {
       emailStatus,
@@ -201,7 +201,7 @@ export const nfseService = {
     status: NfseStatus,
     chaveAcesso?: string
   ): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     const q = query(
       collection(db, 'nfseEmissions'),
       where('dpsId', '==', dpsId)

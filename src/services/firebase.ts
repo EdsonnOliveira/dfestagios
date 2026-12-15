@@ -54,7 +54,7 @@ import { mensalidadesService } from './mensalidadesService';
 
 export const estagiariosService = {
   async getByCpf(cpf: string): Promise<Estagiario[]> {
-    assertPanelUser();
+    await assertPanelUser();
     const digits = cpf.replace(/\D/g, '');
     if (digits.length !== 11) return [];
     const masked = digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
@@ -63,7 +63,7 @@ export const estagiariosService = {
     return snapshot.docs.map((item) => ({ id: item.id, ...item.data() })) as Estagiario[];
   },
   async add(estagiario: Omit<Estagiario, 'id' | 'createdAt' | 'updatedAt'>) {
-    assertPanelUser();
+    await assertPanelUser();
     const now = new Date();
     try {
       const docRef = await addDoc(collection(db, 'estagiarios'), {
@@ -80,7 +80,7 @@ export const estagiariosService = {
   },
 
   async getAll() {
-    assertPanelUser();
+    await assertPanelUser();
     return getCachedCollection(FIRESTORE_CACHE_KEYS.estagiarios, async () => {
       const querySnapshot = await getDocs(collection(db, 'estagiarios'));
       return querySnapshot.docs.map(docSnap => ({
@@ -97,7 +97,7 @@ export const estagiariosService = {
     curso?: string;
     escolaridade?: string;
   }) {
-    assertPanelUser();
+    await assertPanelUser();
     const constraints = [];
 
     if (filters.nome) {
@@ -140,7 +140,7 @@ export const estagiariosService = {
   },
 
   async update(id: string, data: Partial<Estagiario>) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'estagiarios', id);
     await updateDoc(docRef, {
       ...data,
@@ -183,7 +183,7 @@ export const estagiariosService = {
   },
 
   async toggleStatus(id: string, currentStatus: 'ativo' | 'inativo', motivoInativacao?: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'estagiarios', id);
     const newStatus = currentStatus === 'ativo' ? 'inativo' : 'ativo';
     const updateData: {
@@ -207,7 +207,7 @@ export const estagiariosService = {
   },
 
   async delete(id: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'estagiarios', id);
     await deleteDoc(docRef);
     invalidateCollection(FIRESTORE_CACHE_KEYS.estagiarios);
@@ -263,7 +263,7 @@ export const gruposService = {
   },
 
   async add(grupo: Omit<Grupo, 'id' | 'createdAt' | 'updatedAt'>) {
-    assertPanelUser();
+    await assertPanelUser();
     const safeLink = safeWhatsAppUrl(String(grupo.link || ''));
     if (!safeLink) {
       throw new Error('Link do grupo deve ser um URL válido do WhatsApp.');
@@ -284,7 +284,7 @@ export const gruposService = {
   },
 
   async update(id: string, data: Partial<Grupo>) {
-    assertPanelUser();
+    await assertPanelUser();
     const patch: Partial<Grupo> & { updatedAt: Date } = {
       ...data,
       updatedAt: new Date(),
@@ -301,7 +301,7 @@ export const gruposService = {
   },
 
   async delete(id: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'grupos', id);
     await deleteDoc(docRef);
   }
@@ -309,7 +309,7 @@ export const gruposService = {
 
 export const clientesService = {
   async add(cliente: Omit<Cliente, 'id' | 'createdAt' | 'updatedAt'>) {
-    assertPanelUser();
+    await assertPanelUser();
     const now = new Date();
     try {
       const docRef = await addDoc(collection(db, 'clientes'), {
@@ -326,7 +326,7 @@ export const clientesService = {
   },
 
   async getAll() {
-    assertPanelUser();
+    await assertPanelUser();
     return getCachedCollection(FIRESTORE_CACHE_KEYS.clientes, async () => {
       const querySnapshot = await getDocs(collection(db, 'clientes'));
       return querySnapshot.docs.map(docSnap => ({
@@ -337,7 +337,7 @@ export const clientesService = {
   },
 
   async getById(id: string): Promise<Cliente | null> {
-    assertPanelUser();
+    await assertPanelUser();
     const fromCache = findInCachedCollection<Cliente>(
       FIRESTORE_CACHE_KEYS.clientes,
       id
@@ -358,7 +358,7 @@ export const clientesService = {
     bairro?: string;
     status?: string;
   }) {
-    assertPanelUser();
+    await assertPanelUser();
     const constraints = [];
 
     if (filters.razaoSocial) {
@@ -402,7 +402,7 @@ export const clientesService = {
   },
 
   async update(id: string, data: Partial<Cliente>) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'clientes', id);
     await updateDoc(docRef, {
       ...data,
@@ -415,7 +415,7 @@ export const clientesService = {
     clienteId: string,
     reposicao: Omit<ReposicaoPendente, 'id'>
   ): Promise<ReposicaoPendente> {
-    assertPanelUser();
+    await assertPanelUser();
     const clienteRef = doc(db, 'clientes', clienteId);
     const snap = await getDoc(clienteRef);
     if (!snap.exists()) {
@@ -472,7 +472,7 @@ export const clientesService = {
     clienteId: string,
     ficha: Omit<FichaRescisaoCopia, 'id' | 'status' | 'copiadoEm' | 'concluidaEm'>
   ): Promise<FichaRescisaoCopia> {
-    assertPanelUser();
+    await assertPanelUser();
     const clienteRef = doc(db, 'clientes', clienteId);
     const snap = await getDoc(clienteRef);
     if (!snap.exists()) {
@@ -526,7 +526,7 @@ export const clientesService = {
   },
 
   async concluirFichaRescisao(clienteId: string, estagiarioId: string): Promise<boolean> {
-    assertPanelUser();
+    await assertPanelUser();
     const clienteRef = doc(db, 'clientes', clienteId);
     const snap = await getDoc(clienteRef);
     if (!snap.exists()) return false;
@@ -555,7 +555,7 @@ export const clientesService = {
     clienteId: string,
     estagiarioId: string
   ): Promise<boolean> {
-    assertPanelUser();
+    await assertPanelUser();
     const clienteRef = doc(db, 'clientes', clienteId);
     const snap = await getDoc(clienteRef);
     if (!snap.exists()) return false;
@@ -616,7 +616,7 @@ export const clientesService = {
   },
 
   async updateStatus(id: string, newStatus: 'ativo' | 'em-andamento' | 'bloqueado' | 'inativo', motivo?: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'clientes', id);
     const updateData: { status: string; updatedAt: Date; motivoStatus?: string } = {
       status: newStatus,
@@ -644,7 +644,7 @@ export const clientesService = {
   },
 
   async delete(id: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'clientes', id);
     
     // Excluir mensalidades abertas antes de excluir o cliente
@@ -678,7 +678,7 @@ export const vinculacoesService = {
       publicForm?: boolean;
     }
   ) {
-    assertPanelUser();
+    await assertPanelUser();
     const now = new Date();
     const dataVinculacao = dataVinculacaoOverride ?? now;
     try {
@@ -736,7 +736,7 @@ export const vinculacoesService = {
     path: string,
     vinculacaoId?: string
   ): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     if (vinculacaoId) {
       await updateDoc(doc(db, 'vinculacoes', vinculacaoId), {
         contratoPdfDrivePath: path,
@@ -754,7 +754,7 @@ export const vinculacoesService = {
     path: string,
     vinculacaoId?: string
   ): Promise<void> {
-    assertPanelUser();
+    await assertPanelUser();
     if (vinculacaoId) {
       await updateDoc(doc(db, 'vinculacoes', vinculacaoId), {
         termosDireitosPdfDrivePath: path,
@@ -776,7 +776,7 @@ export const vinculacoesService = {
   },
 
   async desvincularEstagiario(clienteId: string, estagiarioId: string) {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       // Buscar a vinculação ativa
       const q = query(
@@ -814,7 +814,7 @@ export const vinculacoesService = {
   },
 
   async getEstagiariosVinculados(clienteId: string): Promise<EstagiarioWithCompanyEntry[]> {
-    assertPanelUser();
+    await assertPanelUser();
     try {
       const querySnapshot = await gatedRead(
         `vinculacoes:cliente:${clienteId}:ativo`,
@@ -931,7 +931,7 @@ export const vinculacoesService = {
   async getVinculacoesAtivas(): Promise<
     Array<{ clienteId: string; estagiarioId: string }>
   > {
-    assertPanelUser();
+    await assertPanelUser();
     return gatedRead('vinculacoes:ativas', async () => {
       const q = query(
         collection(db, 'vinculacoes'),
@@ -962,7 +962,7 @@ function sanitizeEntrevistaWrite<T extends Partial<Entrevista>>(data: T): T {
 
 export const entrevistasService = {
   async add(entrevista: Omit<Entrevista, 'id' | 'createdAt' | 'updatedAt'>) {
-    assertPanelUser();
+    await assertPanelUser();
     const now = new Date();
     const payload = sanitizeEntrevistaWrite(entrevista);
     const docRef = await addDoc(collection(db, 'entrevistas'), {
@@ -976,7 +976,7 @@ export const entrevistasService = {
   },
 
   async getAll() {
-    assertPanelUser();
+    await assertPanelUser();
     return getCachedCollection(FIRESTORE_CACHE_KEYS.entrevistas, async () => {
       const querySnapshot = await getDocs(collection(db, 'entrevistas'));
       return querySnapshot.docs.map((docSnap) => ({
@@ -1010,7 +1010,7 @@ export const entrevistasService = {
   },
 
   async getById(id: string): Promise<Entrevista | null> {
-    assertPanelUser();
+    await assertPanelUser();
     const fromCache = findInCachedCollection<Entrevista>(
       FIRESTORE_CACHE_KEYS.entrevistas,
       id
@@ -1025,7 +1025,7 @@ export const entrevistasService = {
   },
 
   async update(id: string, data: Partial<Entrevista>) {
-    assertPanelUser();
+    await assertPanelUser();
     const payload = sanitizeEntrevistaWrite(data);
     const docRef = doc(db, 'entrevistas', id);
     await updateDoc(docRef, {
@@ -1037,7 +1037,7 @@ export const entrevistasService = {
   },
 
   async delete(id: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'entrevistas', id);
     await deleteDoc(docRef);
     invalidateCollection(FIRESTORE_CACHE_KEYS.entrevistas);
@@ -1047,7 +1047,7 @@ export const entrevistasService = {
 
 export const entrevistaCandidatosService = {
   async getByTelefone(telefone: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const digits = telefone.replace(/\D/g, '');
     if (digits.length < 10) return [] as EntrevistaCandidato[];
     const variants = [digits, digits.startsWith('55') && digits.length > 11 ? digits.slice(2) : `55${digits}`];
@@ -1058,7 +1058,7 @@ export const entrevistaCandidatosService = {
   async add(
     candidato: Omit<EntrevistaCandidato, 'id' | 'createdAt' | 'updatedAt'>
   ) {
-    assertPanelUser();
+    await assertPanelUser();
     const now = new Date();
     const docRef = await addDoc(collection(db, 'entrevistaCandidatos'), {
       ...candidato,
@@ -1069,7 +1069,7 @@ export const entrevistaCandidatosService = {
   },
 
   async getByEntrevistaId(entrevistaId: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const q = query(
       collection(db, 'entrevistaCandidatos'),
       where('entrevistaId', '==', entrevistaId)
@@ -1082,7 +1082,7 @@ export const entrevistaCandidatosService = {
   },
 
   async update(id: string, data: Partial<EntrevistaCandidato>) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'entrevistaCandidatos', id);
     await updateDoc(docRef, {
       ...data,
@@ -1091,7 +1091,7 @@ export const entrevistaCandidatosService = {
   },
 
   async delete(id: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'entrevistaCandidatos', id);
     await deleteDoc(docRef);
   },
@@ -1131,7 +1131,7 @@ export const clienteContratoLinksService = {
   async add(
     link: Omit<ClienteContratoLink, 'id' | 'createdAt' | 'updatedAt'>
   ) {
-    assertPanelUser();
+    await assertPanelUser();
     const now = new Date();
     const payload = Object.fromEntries(
       Object.entries({ ...link, createdAt: now, updatedAt: now }).filter(
@@ -1143,7 +1143,7 @@ export const clienteContratoLinksService = {
   },
 
   async getAll() {
-    assertPanelUser();
+    await assertPanelUser();
     const querySnapshot = await getDocs(collection(db, 'clienteContratoLinks'));
     return querySnapshot.docs.map((docSnap) => ({
       id: docSnap.id,
@@ -1152,7 +1152,7 @@ export const clienteContratoLinksService = {
   },
 
   async getByClienteId(clienteId: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const q = query(
       collection(db, 'clienteContratoLinks'),
       where('clienteId', '==', clienteId)
@@ -1165,7 +1165,7 @@ export const clienteContratoLinksService = {
   },
 
   async findByClienteAndEstagiario(clienteId: string, estagiarioId: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const q = query(
       collection(db, 'clienteContratoLinks'),
       where('clienteId', '==', clienteId),
@@ -1190,7 +1190,7 @@ export const clienteContratoLinksService = {
   },
 
   async update(id: string, data: Partial<ClienteContratoLink>) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'clienteContratoLinks', id);
     await updateDoc(docRef, {
       ...data,
@@ -1199,13 +1199,13 @@ export const clienteContratoLinksService = {
   },
 
   async delete(id: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const docRef = doc(db, 'clienteContratoLinks', id);
     await deleteDoc(docRef);
   },
 
   async deleteByEstagiarioAndCliente(clienteId: string, estagiarioId: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const q = query(
       collection(db, 'clienteContratoLinks'),
       where('clienteId', '==', clienteId),
@@ -1216,7 +1216,7 @@ export const clienteContratoLinksService = {
   },
 
   async markContratoPreenchido(estagiarioId: string, clienteId: string) {
-    assertPanelUser();
+    await assertPanelUser();
     const q = query(
       collection(db, 'clienteContratoLinks'),
       where('estagiarioId', '==', estagiarioId),
