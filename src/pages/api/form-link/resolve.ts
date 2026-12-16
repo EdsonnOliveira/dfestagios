@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { formLinkFailureMessage } from '../../../server/formLinkErrors';
 import { toPublicClientView } from '../../../lib/studentPortal';
 import { getFirestoreDocument } from '../../../server/firebaseAdmin';
 import { verifyFormLink } from '../../../server/formLinkToken';
@@ -190,6 +191,6 @@ export default async function handler(
     });
   } catch (error) {
     console.error('form-link resolve failed:', error);
-    res.status(503).json({ error: 'Não foi possível validar o link.' });
+    res.status(503).json({ error: formLinkFailureMessage(error, 'validar o link', 'Não foi possível validar o link.') });
   }
 }

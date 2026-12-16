@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { formLinkFailureMessage } from '../../../server/formLinkErrors';
 import { getTodayIsoDate } from '../../../lib/relatorioAdministrativo';
 import {
   createFirestoreDocument,
@@ -554,6 +555,6 @@ export default async function handler(
     });
   } catch (error) {
     console.error('commit-contrato failed:', error);
-    res.status(503).json({ error: 'Não foi possível salvar o contrato.' });
+    res.status(503).json({ error: formLinkFailureMessage(error, 'salvar o contrato', 'Não foi possível salvar o contrato.') });
   }
 }

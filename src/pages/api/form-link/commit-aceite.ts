@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { formLinkFailureMessage } from '../../../server/formLinkErrors';
 import {
   getFirestoreDocument,
   patchFirestoreData,
@@ -143,6 +144,6 @@ export default async function handler(
     res.status(200).json({ ok: true });
   } catch (error) {
     console.error('commit-aceite failed:', error);
-    res.status(503).json({ error: 'Não foi possível registrar o aceite.' });
+    res.status(503).json({ error: formLinkFailureMessage(error, 'registrar o aceite', 'Não foi possível registrar o aceite.') });
   }
 }
