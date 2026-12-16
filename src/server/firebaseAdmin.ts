@@ -420,6 +420,42 @@ export async function queryFirestoreDocuments(
   return out;
 }
 
+export async function listFirestoreCollection(
+  collection: string,
+  limit = 500
+): Promise<Array<Record<string, unknown>>> {
+  const accessToken = await getDatastoreToken();
+  const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents:runQuery`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: collection }],
+        limit,
+      },
+    }),
+  });
+  if (!res.ok) throw await firestoreRequestError('query', res);
+  const rows = (await res.json()) as Array<{
+    document?: {
+      name?: string;
+      fields?: Record<string, FirestoreValue>;
+    };
+  }>;
+  const out: Array<Record<string, unknown>> = [];
+  for (const row of rows) {
+    const doc = row.document;
+    if (!doc?.name || !doc.fields) continue;
+    const id = doc.name.split('/').pop() || '';
+    out.push({ id, ...decodeFirestoreFields(doc.fields) });
+  }
+  return out;
+}
+
 export async function lookupIdTokenEmail(
   idToken: string
 ): Promise<string | null> {

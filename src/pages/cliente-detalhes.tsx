@@ -903,11 +903,17 @@ export default function ClienteDetalhes() {
       if (!emission.id || !supabaseReady) return;
       try {
         const timeline = await fisqalService.getNfseStatus(emission.dpsId);
-        await nfseService.updateStatus(
-          emission.id,
-          timeline.status,
-          timeline.chaveAcesso
-        );
+        const statusChanged =
+          timeline.status !== emission.status ||
+          (Boolean(timeline.chaveAcesso) &&
+            timeline.chaveAcesso !== emission.chaveAcesso);
+        if (statusChanged) {
+          await nfseService.updateStatus(
+            emission.id,
+            timeline.status,
+            timeline.chaveAcesso
+          );
+        }
         let nextEmission: NfseEmission = {
           ...emission,
           status: timeline.status,

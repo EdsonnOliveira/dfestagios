@@ -24,7 +24,7 @@ export default function Home() {
 
   useEffect(() => {
     let active = true;
-    void gruposService.getAll().then((data) => {
+    void gruposService.getPublic().then((data) => {
       if (active) setGroups([...data].sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt-BR', { numeric: true })));
     }).catch((error) => {
       console.error('Erro ao carregar grupos:', error);

@@ -13,7 +13,7 @@ export default function Grupos() {
   useEffect(() => {
     const fetchGrupos = async () => {
       try {
-        const gruposData = await gruposService.getAll();
+        const gruposData = await gruposService.getPublic();
         setGrupos(gruposData);
       } catch (error) {
         console.error('Erro ao buscar grupos:', error);

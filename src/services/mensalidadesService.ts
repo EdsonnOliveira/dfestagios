@@ -4,9 +4,12 @@ import { db } from '../lib/firebase';
 import {
   FIRESTORE_CACHE_KEYS,
   gatedRead,
-  getCachedCollection,
+  getSyncedCollection,
   invalidateCollection,
+  peekCachedCollection,
+  removeFromSyncedCollection,
 } from '../lib/firestoreReadGate';
+import { createCollectionSource } from '../lib/firestoreSyncedSource';
 import { assertPanelUser } from '../lib/panelAuth';
 
 export interface Mensalidade {
@@ -25,6 +28,41 @@ export interface Mensalidade {
   createdAt: Date;
   updatedAt: Date;
 }
+
+function mapMensalidadeDoc(id: string, data: Record<string, any>): Mensalidade {
+  return {
+    id,
+    clienteId: data.clienteId,
+    clienteNome: data.clienteNome,
+    dataVencimento: data.dataVencimento.toDate(),
+    valor: data.valor,
+    status: data.status,
+    dataPagamento: data.dataPagamento ? data.dataPagamento.toDate() : undefined,
+    formaPagamento: data.formaPagamento ?? undefined,
+    observacoes: data.observacoes,
+    multaPercentual: data.multaPercentual ?? undefined,
+    numeroParcela: data.numeroParcela ?? undefined,
+    totalParcelas: data.totalParcelas ?? undefined,
+    createdAt: data.createdAt.toDate(),
+    updatedAt: data.updatedAt.toDate(),
+  };
+}
+
+function vencimentoMs(value: Mensalidade['dataVencimento']): number {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'string') return new Date(value).getTime();
+  return (value as any).toDate().getTime();
+}
+
+const mensalidadesSource = createCollectionSource<Mensalidade>({
+  collectionName: 'mensalidades',
+  mapDoc: (id, data) => mapMensalidadeDoc(id, data),
+  compare: (a, b) => {
+    const diff = vencimentoMs(a.dataVencimento) - vencimentoMs(b.dataVencimento);
+    if (diff !== 0) return diff;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  },
+});
 
 export const mensalidadesService = {
   // Criar nova mensalidade
@@ -53,38 +91,7 @@ export const mensalidadesService = {
   async getAll(): Promise<Mensalidade[]> {
     await assertPanelUser();
     try {
-      return await getCachedCollection(FIRESTORE_CACHE_KEYS.mensalidades, async () => {
-        const querySnapshot = await getDocs(collection(db, 'mensalidades'));
-
-        const mensalidades = querySnapshot.docs.map((docSnap) => {
-          const data = docSnap.data();
-          return {
-            id: docSnap.id,
-            clienteId: data.clienteId,
-            clienteNome: data.clienteNome,
-            dataVencimento: data.dataVencimento.toDate(),
-            valor: data.valor,
-            status: data.status,
-            dataPagamento: data.dataPagamento ? data.dataPagamento.toDate() : undefined,
-            formaPagamento: data.formaPagamento ?? undefined,
-            observacoes: data.observacoes,
-            multaPercentual: data.multaPercentual ?? undefined,
-            numeroParcela: data.numeroParcela ?? undefined,
-            totalParcelas: data.totalParcelas ?? undefined,
-            createdAt: data.createdAt.toDate(),
-            updatedAt: data.updatedAt.toDate(),
-          };
-        });
-
-        // Ordenar localmente por data de vencimento
-        return mensalidades.sort((a, b) => {
-          const dateA = a.dataVencimento instanceof Date ? a.dataVencimento :
-                       (typeof a.dataVencimento === 'string' ? new Date(a.dataVencimento) :  (a.dataVencimento as any).toDate());
-          const dateB = b.dataVencimento instanceof Date ? b.dataVencimento :
-                       (typeof b.dataVencimento === 'string' ? new Date(b.dataVencimento) :  (b.dataVencimento as any).toDate());
-          return dateA.getTime() - dateB.getTime();
-        });
-      });
+      return await getSyncedCollection(FIRESTORE_CACHE_KEYS.mensalidades, mensalidadesSource);
     } catch (error) {
       console.error('Erro ao buscar mensalidades:', error);
       throw error;
@@ -95,6 +102,10 @@ export const mensalidadesService = {
   async getByCliente(clienteId: string): Promise<Mensalidade[]> {
     await assertPanelUser();
     try {
+      const cached = peekCachedCollection<Mensalidade[]>(FIRESTORE_CACHE_KEYS.mensalidades);
+      if (cached) {
+        return cached.filter((item) => item.clienteId === clienteId);
+      }
       return await gatedRead(`mensalidades:cliente:${clienteId}`, async () => {
         const q = query(
           collection(db, 'mensalidades'),
@@ -267,7 +278,7 @@ export const mensalidadesService = {
     await assertPanelUser();
     try {
       await deleteDoc(doc(db, 'mensalidades', id));
-      invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
+      removeFromSyncedCollection(FIRESTORE_CACHE_KEYS.mensalidades, [id]);
     } catch (error) {
       console.error('Erro ao deletar mensalidade:', error);
       throw error;
@@ -290,7 +301,10 @@ export const mensalidadesService = {
       // Excluir cada mensalidade aberta
       const deletePromises = querySnapshot.docs.map(docSnap => deleteDoc(docSnap.ref));
       await Promise.all(deletePromises);
-      invalidateCollection(FIRESTORE_CACHE_KEYS.mensalidades);
+      removeFromSyncedCollection(
+        FIRESTORE_CACHE_KEYS.mensalidades,
+        querySnapshot.docs.map((docSnap) => docSnap.id)
+      );
       
       console.log(`Excluídas ${querySnapshot.docs.length} mensalidades abertas do cliente ${clienteId}`);
     } catch (error) {

@@ -4,13 +4,22 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  limit as limitDocs,
   orderBy,
   query,
+  QueryConstraint,
+  QueryDocumentSnapshot,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import {
+  FIRESTORE_CACHE_KEYS,
+  getCachedOrFetch,
+  invalidateCachePrefix,
+} from '../lib/firestoreReadGate';
 import { assertPanelUser } from '../lib/panelAuth';
 import { getTodayIsoDate } from '../lib/relatorioAdministrativo';
 import type { RelatorioAdministrativoEvento } from '../types/firebase';
@@ -123,6 +132,7 @@ export const relatorioAdministrativoService = {
       updatedAt: now,
     };
     const docRef = await addDoc(collection(db, 'relatorioAdministrativoEventos'), payload);
+    invalidateCachePrefix(FIRESTORE_CACHE_KEYS.relatorioHistoricoDatas);
     return { id: docRef.id, ...payload };
   },
 
@@ -176,6 +186,7 @@ export const relatorioAdministrativoService = {
       updatedAt: now,
     };
     const docRef = await addDoc(collection(db, 'relatorioAdministrativoEventos'), payload);
+    invalidateCachePrefix(FIRESTORE_CACHE_KEYS.relatorioHistoricoDatas);
     return { id: docRef.id, ...payload };
   },
 
@@ -280,19 +291,32 @@ export const relatorioAdministrativoService = {
 
   async getHistoricoDatas(limit = 90): Promise<string[]> {
     await assertPanelUser();
-    const q = query(
-      collection(db, 'relatorioAdministrativoEventos'),
-      orderBy('dataRegistro', 'desc')
+    return getCachedOrFetch(
+      `${FIRESTORE_CACHE_KEYS.relatorioHistoricoDatas}:${limit}`,
+      async () => {
+        const pageSize = 200;
+        const dates = new Set<string>();
+        let cursor: QueryDocumentSnapshot | null = null;
+        while (dates.size < limit) {
+          const constraints: QueryConstraint[] = [orderBy('dataRegistro', 'desc')];
+          if (cursor) constraints.push(startAfter(cursor));
+          constraints.push(limitDocs(pageSize));
+          const snapshot = await getDocs(
+            query(collection(db, 'relatorioAdministrativoEventos'), ...constraints)
+          );
+          for (const item of snapshot.docs) {
+            const data = item.data() as Record<string, unknown>;
+            const date = String(data.dataRegistro ?? '');
+            if (date) dates.add(date);
+            if (dates.size >= limit) break;
+          }
+          if (snapshot.docs.length < pageSize) break;
+          cursor = snapshot.docs[snapshot.docs.length - 1];
+        }
+        return Array.from(dates);
+      },
+      10 * 60_000
     );
-    const snapshot = await getDocs(q);
-    const dates = new Set<string>();
-    for (const item of snapshot.docs) {
-      const data = item.data() as Record<string, unknown>;
-      const date = String(data.dataRegistro ?? '');
-      if (date) dates.add(date);
-      if (dates.size >= limit) break;
-    }
-    return Array.from(dates);
   },
 
   async updateEvento(
@@ -318,6 +342,7 @@ export const relatorioAdministrativoService = {
   async deleteEvento(eventoId: string): Promise<void> {
     await assertPanelUser();
     await deleteDoc(doc(db, 'relatorioAdministrativoEventos', eventoId));
+    invalidateCachePrefix(FIRESTORE_CACHE_KEYS.relatorioHistoricoDatas);
   },
 
   async deleteEventosByDataRegistro(dataRegistro: string): Promise<number> {
@@ -331,6 +356,7 @@ export const relatorioAdministrativoService = {
       }
     }
     await batch.commit();
+    invalidateCachePrefix(FIRESTORE_CACHE_KEYS.relatorioHistoricoDatas);
     return eventos.length;
   },
 };
