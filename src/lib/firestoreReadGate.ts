@@ -8,7 +8,12 @@ export const FIRESTORE_CACHE_KEYS = {
   /** Public vacancy list — never share key/data with admin getAll. */
   entrevistasPublic: 'entrevistas:public',
   mensalidades: 'mensalidades',
+  grupos: 'grupos',
+  entrevistaCandidatos: 'entrevistaCandidatos',
+  clienteContratoLinks: 'clienteContratoLinks',
 } as const;
+
+export const VINCULACOES_CACHE_PREFIX = 'vinculacoes:';
 
 type CacheEntry = {
   expiresAt: number;
@@ -218,6 +223,15 @@ export async function gatedRead<T>(
 export function invalidateCollection(collectionKey: string): void {
   cache.delete(collectionKey);
   bumpGeneration(collectionKey);
+}
+
+export function invalidateCachePrefix(prefix: string): void {
+  for (const key of knownKeys()) {
+    if (key.startsWith(prefix)) {
+      cache.delete(key);
+      bumpGeneration(key);
+    }
+  }
 }
 
 /** Drop every cached/in-flight keyed read (logout, user switch, hard refresh of gate). */

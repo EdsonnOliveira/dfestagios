@@ -29,6 +29,18 @@ type Tab = 'inicio' | 'vagas' | 'candidaturas' | 'estagios' | 'perfil';
 type AreaEstudanteProps = { initialTab?: Tab };
 type TcePreview = { path: string; url: string };
 
+const STUDENT_PORTAL_CACHE_TTL_MS = 60_000;
+
+type StudentPortalSnapshot = {
+  uid: string;
+  storedAt: number;
+  profile: Estagiario;
+  internships: StudentInternship[];
+  interviews: StudentInterview[];
+};
+
+let studentPortalCache: StudentPortalSnapshot | null = null;
+
 function tcePreviewIframeSrc(drivePath: string, signedUrl: string): string {
   if (/\.docx?$/i.test(drivePath)) {
     return `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(signedUrl)}`;
@@ -112,6 +124,19 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
       })();
       return;
     }
+    const cached = studentPortalCache;
+    if (
+      cached &&
+      cached.uid === user.uid &&
+      Date.now() - cached.storedAt < STUDENT_PORTAL_CACHE_TTL_MS
+    ) {
+      setProfile(cached.profile);
+      setInternships(cached.internships);
+      setInterviews(cached.interviews);
+      setDataError('');
+      setLoadingData(false);
+      return;
+    }
     let active = true;
     const load = async () => {
       try {
@@ -165,9 +190,17 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
         const interviewData = Array.isArray(interviewsBody.interviews)
           ? interviewsBody.interviews.map(toStudentInterviewView)
           : [];
+        const builtInterviews = buildStudentInterviews(ownedCandidates, interviewData, [ownedId]);
+        studentPortalCache = {
+          uid: user.uid,
+          storedAt: Date.now(),
+          profile: ownProfile,
+          internships: history,
+          interviews: builtInterviews,
+        };
         if (!active) return;
         setInternships(history);
-        setInterviews(buildStudentInterviews(ownedCandidates, interviewData, [ownedId]));
+        setInterviews(builtInterviews);
       } catch (cause) {
         if (active) setDataError(cause instanceof Error ? cause.message : 'Não foi possível carregar seus dados.');
       } finally {
@@ -352,7 +385,17 @@ export default function AreaEstudante({ initialTab = 'inicio' }: AreaEstudantePr
 
         {tab === 'perfil' && <>
           <SectionTitle title="Meu perfil" subtitle="Atualize seus dados cadastrais para aumentar suas chances nas vagas." />
-          {profile ? <ProfileEditor profile={profile} onSaved={setProfile} /> : <Card>Carregando perfil...</Card>}
+          {profile ? (
+            <ProfileEditor
+              profile={profile}
+              onSaved={(next) => {
+                setProfile(next);
+                if (studentPortalCache) {
+                  studentPortalCache = { ...studentPortalCache, profile: next };
+                }
+              }}
+            />
+          ) : <Card>Carregando perfil...</Card>}
         </>}
       </main>
 

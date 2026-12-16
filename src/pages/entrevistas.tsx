@@ -447,14 +447,17 @@ export default function EntrevistasPage() {
       ]);
       setEntrevistas(entrevistasData);
       setClientes(clientesData);
-      const candidatosLists = await Promise.all(
-        entrevistasData.map((entrevista) =>
-          entrevista.id
-            ? entrevistaCandidatosService.getByEntrevistaId(entrevista.id)
-            : Promise.resolve([])
+      const entrevistaIds = new Set(
+        entrevistasData
+          .map((entrevista) => entrevista.id)
+          .filter((id): id is string => Boolean(id))
+      );
+      const candidatosData = await entrevistaCandidatosService.getAll();
+      setAllCandidatos(
+        candidatosData.filter((candidato) =>
+          entrevistaIds.has(candidato.entrevistaId)
         )
       );
-      setAllCandidatos(candidatosLists.flat());
     } catch (error) {
       console.error(error);
       if (!toastFirestoreQuota(error)) {

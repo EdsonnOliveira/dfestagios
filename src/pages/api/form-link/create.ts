@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import {
+  classifyFirestoreFailure,
   getFirestoreDocument,
   lookupIdTokenEmail,
 } from '../../../server/firebaseAdmin';
@@ -9,6 +10,17 @@ import {
   signFormLink,
   type FormLinkType,
 } from '../../../server/formLinkToken';
+
+const FORM_LINK_CREATE_ERRORS = {
+  config:
+    'Não foi possível assinar o link. Verifique FIREBASE_SERVICE_ACCOUNT_JSON ou FORM_LINK_SECRET.',
+  quota:
+    'Não foi possível gerar o link: o limite de uso do banco de dados foi atingido. Tente novamente mais tarde.',
+  denied:
+    'Não foi possível gerar o link: o servidor não tem permissão para acessar o banco de dados.',
+  unavailable:
+    'Não foi possível gerar o link: o banco de dados está temporariamente indisponível. Tente novamente mais tarde.',
+} as const;
 
 const RATE_WINDOW_MS = 60 * 60 * 1000;
 const MAX_REQUESTS_PER_IP = 120;
@@ -180,10 +192,13 @@ export default async function handler(
     }
     res.status(200).json({ ok: true, token, path, exp });
   } catch (error) {
-    console.error('form-link create failed:', error);
-    res.status(503).json({
-      error:
-        'Não foi possível assinar o link. Verifique FIREBASE_SERVICE_ACCOUNT_JSON ou FORM_LINK_SECRET.',
+    const failure = classifyFirestoreFailure(error);
+    console.error('form-link create failed:', {
+      kind: failure.kind,
+      code: failure.code,
+      firestoreHttpStatus: failure.status,
+      firestoreStatus: failure.firestoreStatus,
     });
+    res.status(503).json({ error: FORM_LINK_CREATE_ERRORS[failure.kind] });
   }
 }

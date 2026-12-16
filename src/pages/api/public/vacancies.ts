@@ -3,7 +3,10 @@ import {
   getAvailableVacancies,
   toPublicVacancy,
 } from '../../../lib/publicVacancies';
-import { queryFirestoreDocuments } from '../../../server/firebaseAdmin';
+import {
+  classifyFirestoreFailure,
+  queryFirestoreDocuments,
+} from '../../../server/firebaseAdmin';
 import type { Entrevista } from '../../../types/firebase';
 
 const RATE_WINDOW_MS = 60 * 1000;
@@ -11,6 +14,54 @@ const MAX_REQUESTS_PER_IP = 60;
 
 type RateBucket = { count: number; resetAt: number };
 const rateByIp = new Map<string, RateBucket>();
+
+const SERVER_CACHE_TTL_MS = 5 * 60_000;
+const SERVER_STALE_MAX_MS = 6 * 60 * 60_000;
+
+let cachedVacancies: { storedAt: number; vacancies: Entrevista[] } | null = null;
+let inflightVacancies: Promise<Entrevista[]> | null = null;
+
+async function loadVacancies(): Promise<Entrevista[]> {
+  const rows = await queryFirestoreDocuments(
+    'entrevistas',
+    'status',
+    'EQUAL',
+    'agendada',
+    200
+  );
+  const sanitized = rows.map((row) =>
+    toPublicVacancy(row as unknown as Entrevista)
+  );
+  return getAvailableVacancies(sanitized);
+}
+
+async function getVacanciesWithCache(): Promise<Entrevista[]> {
+  const now = Date.now();
+  if (cachedVacancies && now - cachedVacancies.storedAt < SERVER_CACHE_TTL_MS) {
+    return cachedVacancies.vacancies;
+  }
+  if (!inflightVacancies) {
+    inflightVacancies = loadVacancies()
+      .then((vacancies) => {
+        cachedVacancies = { storedAt: Date.now(), vacancies };
+        return vacancies;
+      })
+      .finally(() => {
+        inflightVacancies = null;
+      });
+  }
+  try {
+    return await inflightVacancies;
+  } catch (error) {
+    if (
+      cachedVacancies &&
+      Date.now() - cachedVacancies.storedAt < SERVER_STALE_MAX_MS
+    ) {
+      return cachedVacancies.vacancies;
+    }
+    throw error;
+  }
+}
 
 type Ok = { ok: true; vacancies: Entrevista[] };
 type Err = { error: string };
@@ -54,24 +105,20 @@ export default async function handler(
   }
 
   try {
-    const rows = await queryFirestoreDocuments(
-      'entrevistas',
-      'status',
-      'EQUAL',
-      'agendada',
-      200
-    );
-    const sanitized = rows.map((row) =>
-      toPublicVacancy(row as unknown as Entrevista)
-    );
-    const vacancies = getAvailableVacancies(sanitized);
+    const vacancies = await getVacanciesWithCache();
     res.setHeader(
       'Cache-Control',
-      'public, s-maxage=60, stale-while-revalidate=120'
+      'public, s-maxage=300, stale-while-revalidate=600'
     );
     res.status(200).json({ ok: true, vacancies });
   } catch (error) {
-    console.error('public vacancies failed:', error);
+    const failure = classifyFirestoreFailure(error);
+    console.error('public vacancies failed:', {
+      kind: failure.kind,
+      code: failure.code,
+      firestoreHttpStatus: failure.status,
+      firestoreStatus: failure.firestoreStatus,
+    });
     res.status(503).json({ error: 'Não foi possível carregar as vagas.' });
   }
 }

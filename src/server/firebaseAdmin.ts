@@ -53,19 +53,130 @@ export async function getGoogleAccessToken(
   const signer = createSign('RSA-SHA256');
   signer.update(unsigned);
   signer.end();
-  const jwt = `${unsigned}.${base64Url(signer.sign(sa.private_key))}`;
-  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion: jwt,
-    }),
-  });
-  if (!tokenRes.ok) throw new Error('google_token');
+  let jwt: string;
+  try {
+    jwt = `${unsigned}.${base64Url(signer.sign(sa.private_key))}`;
+  } catch {
+    throw new GoogleAuthError('invalid_service_account_key', null);
+  }
+  let tokenRes: Response;
+  try {
+    tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion: jwt,
+      }),
+    });
+  } catch {
+    throw new GoogleAuthError('google_token_unreachable', null);
+  }
+  if (!tokenRes.ok) {
+    const invalidCredentials =
+      tokenRes.status === 400 || tokenRes.status === 401 || tokenRes.status === 403;
+    throw new GoogleAuthError(
+      invalidCredentials ? 'invalid_service_account' : 'google_token',
+      tokenRes.status
+    );
+  }
   const tokenBody = (await tokenRes.json()) as { access_token?: string };
   if (!tokenBody.access_token) throw new Error('google_token');
   return tokenBody.access_token;
+}
+
+export type FirestoreFailureKind =
+  | 'config'
+  | 'quota'
+  | 'denied'
+  | 'unavailable';
+
+export class GoogleAuthError extends Error {
+  readonly status: number | null;
+  constructor(code: string, status: number | null) {
+    super(code);
+    this.name = 'GoogleAuthError';
+    this.status = status;
+  }
+}
+
+export class FirestoreRequestError extends Error {
+  readonly status: number;
+  readonly firestoreStatus: string | null;
+  constructor(operation: string, status: number, firestoreStatus: string | null) {
+    super(`firestore_${operation}`);
+    this.name = 'FirestoreRequestError';
+    this.status = status;
+    this.firestoreStatus = firestoreStatus;
+  }
+}
+
+async function readFirestoreErrorStatus(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.json()) as unknown;
+    const first = Array.isArray(body) ? body[0] : body;
+    const status = (first as { error?: { status?: unknown } } | undefined)?.error
+      ?.status;
+    return typeof status === 'string' ? status : null;
+  } catch {
+    return null;
+  }
+}
+
+async function firestoreRequestError(
+  operation: string,
+  res: Response
+): Promise<FirestoreRequestError> {
+  return new FirestoreRequestError(
+    operation,
+    res.status,
+    await readFirestoreErrorStatus(res)
+  );
+}
+
+export function classifyFirestoreFailure(error: unknown): {
+  kind: FirestoreFailureKind;
+  code: string;
+  status: number | null;
+  firestoreStatus: string | null;
+} {
+  if (error instanceof FirestoreRequestError) {
+    const fsStatus = error.firestoreStatus ?? '';
+    let kind: FirestoreFailureKind = 'unavailable';
+    if (error.status === 429 || fsStatus === 'RESOURCE_EXHAUSTED') {
+      kind = 'quota';
+    } else if (
+      error.status === 401 ||
+      error.status === 403 ||
+      fsStatus === 'PERMISSION_DENIED' ||
+      fsStatus === 'UNAUTHENTICATED'
+    ) {
+      kind = 'denied';
+    }
+    return {
+      kind,
+      code: error.message,
+      status: error.status,
+      firestoreStatus: error.firestoreStatus,
+    };
+  }
+  if (error instanceof GoogleAuthError) {
+    return {
+      kind:
+        error.message === 'invalid_service_account' ||
+        error.message === 'invalid_service_account_key'
+          ? 'config'
+          : 'unavailable',
+      code: error.message,
+      status: error.status,
+      firestoreStatus: null,
+    };
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (message === 'missing_service_account' || message === 'missing_form_link_secret') {
+    return { kind: 'config', code: message, status: null, firestoreStatus: null };
+  }
+  return { kind: 'unavailable', code: message.slice(0, 120), status: null, firestoreStatus: null };
 }
 
 export type FirestoreValue = {
@@ -126,7 +237,7 @@ export async function getFirestoreDocument(
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error('firestore_get');
+  if (!res.ok) throw await firestoreRequestError('get', res);
   const body = (await res.json()) as {
     fields?: Record<string, FirestoreValue>;
   };
@@ -160,7 +271,7 @@ export async function patchFirestoreDocument(
     },
     body: JSON.stringify({ fields }),
   });
-  if (!res.ok) throw new Error('firestore_patch');
+  if (!res.ok) throw await firestoreRequestError('patch', res);
 }
 
 export function firestoreString(value: string): FirestoreValue {
@@ -236,7 +347,7 @@ export async function createFirestoreDocument(
       },
       body: JSON.stringify({ fields }),
     });
-    if (!res.ok) throw new Error('firestore_create');
+    if (!res.ok) throw await firestoreRequestError('create', res);
     return documentId;
   }
   const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(collection)}`;
@@ -248,7 +359,7 @@ export async function createFirestoreDocument(
     },
     body: JSON.stringify({ fields }),
   });
-  if (!res.ok) throw new Error('firestore_create');
+  if (!res.ok) throw await firestoreRequestError('create', res);
   const body = (await res.json()) as { name?: string };
   const id = body.name?.split('/').pop();
   if (!id) throw new Error('firestore_create');
@@ -292,7 +403,7 @@ export async function queryFirestoreDocuments(
       },
     }),
   });
-  if (!res.ok) throw new Error('firestore_query');
+  if (!res.ok) throw await firestoreRequestError('query', res);
   const rows = (await res.json()) as Array<{
     document?: {
       name?: string;

@@ -378,20 +378,27 @@ export default function Mensalidades() {
         })
         .map(mensalidade => 
           mensalidadesService.update(mensalidade.id, { status: 'vencido' })
+            .then(() => mensalidade.id)
             .catch(error => {
               console.error(`Erro ao atualizar status da mensalidade ${mensalidade.id}:`, error);
+              return null;
             })
         );
       
       // Executar atualizações em paralelo (sem bloquear a UI)
       if (atualizacoesPromises.length > 0) {
-        Promise.all(atualizacoesPromises).then(() => {
-          // Recarregar mensalidades após atualizar os status
-          mensalidadesService.getAll().then(updatedData => {
-            setMensalidades(updatedData);
-          }).catch(error => {
-            console.error('Erro ao recarregar mensalidades após atualização:', error);
-          });
+        void Promise.all(atualizacoesPromises).then((results) => {
+          const updatedIds = new Set(
+            results.filter((id): id is string => Boolean(id))
+          );
+          if (updatedIds.size === 0) return;
+          setMensalidades((prev) =>
+            prev.map((mensalidade) =>
+              updatedIds.has(mensalidade.id)
+                ? { ...mensalidade, status: 'vencido' }
+                : mensalidade
+            )
+          );
         });
       }
     } catch (error) {
