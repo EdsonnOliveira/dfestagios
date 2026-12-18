@@ -68,6 +68,31 @@ function extractFisqalErrorMessage(value: unknown): string | null {
   return null;
 }
 
+/**
+ * O Fisqal responde GET /v1/nfse/:id/pdf com JSON { url } (link assinado da DANFSe);
+ * versões antigas/XML respondem com a URL em texto. Aceita os dois formatos.
+ */
+export function extractNfsePdfUrl(payload: unknown): string {
+  let candidate: unknown = payload;
+  if (typeof payload === 'object' && payload !== null && !Array.isArray(payload)) {
+    const record = payload as { url?: unknown; pdfUrl?: unknown };
+    candidate = record.url ?? record.pdfUrl;
+  }
+  if (typeof candidate !== 'string' || !candidate.trim()) {
+    throw new Error('O Fisqal não retornou o link do PDF da NFS-e');
+  }
+  const url = candidate.trim();
+  if (!/^https?:\/\//i.test(url)) {
+    throw new Error('O link do PDF da NFS-e retornado pelo Fisqal é inválido');
+  }
+  try {
+    new URL(url);
+  } catch {
+    throw new Error('O link do PDF da NFS-e retornado pelo Fisqal é inválido');
+  }
+  return url;
+}
+
 export async function parseResponse<T>(res: Response): Promise<T> {
   const text = await res.text();
   let payload: unknown = null;
@@ -190,7 +215,10 @@ export const fisqalService = {
   },
 
   async getNfsePdfUrl(dpsId: string): Promise<string> {
-    return proxyRequest<string>(`/nfse/${dpsId}/pdf`, { method: 'GET' });
+    const payload = await proxyRequest<unknown>(`/nfse/${dpsId}/pdf`, {
+      method: 'GET',
+    });
+    return extractNfsePdfUrl(payload);
   },
 
   async getNfseXmlUrl(dpsId: string): Promise<string> {
