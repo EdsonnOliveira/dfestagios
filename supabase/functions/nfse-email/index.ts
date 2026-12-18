@@ -1,5 +1,9 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { resolveSecret } from '../_shared/secrets.ts';
+import {
+  extractPdfUrlFromBody,
+  isAllowedPdfUrl,
+} from './pdfUrl.ts';
 
 const FISQAL_BASE = 'https://api.fisqal.com.br';
 const PANEL_ADMIN_EMAIL = 'contato.estagiosdf@gmail.com';
@@ -146,19 +150,6 @@ ${PANEL_ADMIN_EMAIL}
 ${SITE_URL}`;
 }
 
-function isAllowedPdfUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return (
-      parsed.protocol === 'https:' &&
-      (parsed.hostname === 'api.fisqal.com.br' ||
-        parsed.hostname.endsWith('.fisqal.com.br'))
-    );
-  } catch {
-    return false;
-  }
-}
-
 function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
@@ -190,27 +181,19 @@ async function fetchPdfBase64(
       filename: `nfse-${dpsId}.pdf`,
     };
   }
-  const text = await res.text();
-  try {
-    const parsed = JSON.parse(text) as { url?: string; pdfUrl?: string };
-    const pdfUrl = parsed.url || parsed.pdfUrl;
-    if (!pdfUrl || !isAllowedPdfUrl(pdfUrl)) return null;
-    const pdfRes = await fetch(pdfUrl);
-    if (!pdfRes.ok) return null;
-    return {
-      content: await bufferToBase64(await pdfRes.arrayBuffer()),
-      filename: `nfse-${dpsId}.pdf`,
-    };
-  } catch {
-    const candidate = text.trim();
-    if (!isAllowedPdfUrl(candidate)) return null;
-    const pdfRes = await fetch(candidate);
-    if (!pdfRes.ok) return null;
-    return {
-      content: await bufferToBase64(await pdfRes.arrayBuffer()),
-      filename: `nfse-${dpsId}.pdf`,
-    };
-  }
+  const pdfUrl = extractPdfUrlFromBody(await res.text());
+  if (!pdfUrl || !isAllowedPdfUrl(pdfUrl)) return null;
+  // Sem seguir redirecionamentos: o destino final também precisa ser um host permitido.
+  const pdfRes = await fetch(pdfUrl, { redirect: 'manual' });
+  if (!pdfRes.ok) return null;
+  const pdfType = pdfRes.headers.get('Content-Type') ?? '';
+  const buffer = await pdfRes.arrayBuffer();
+  const header = new TextDecoder().decode(new Uint8Array(buffer).slice(0, 5));
+  if (!pdfType.includes('application/pdf') && header !== '%PDF-') return null;
+  return {
+    content: await bufferToBase64(buffer),
+    filename: `nfse-${dpsId}.pdf`,
+  };
 }
 
 serve(async (req) => {

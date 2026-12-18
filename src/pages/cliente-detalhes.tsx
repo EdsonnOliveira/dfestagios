@@ -258,6 +258,11 @@ export default function ClienteDetalhes() {
   const [cancelMotivo, setCancelMotivo] = useState('');
   const [emittingNfse, setEmittingNfse] = useState(false);
   const [nfseActionId, setNfseActionId] = useState<string | null>(null);
+  const [showNfseEmailModal, setShowNfseEmailModal] = useState(false);
+  const [nfseEmailTarget, setNfseEmailTarget] = useState<NfseEmission | null>(null);
+  const [nfseEmailTo, setNfseEmailTo] = useState('');
+  const [nfseEmailError, setNfseEmailError] = useState('');
+  const [sendingNfseEmail, setSendingNfseEmail] = useState(false);
   const [formNfse, setFormNfse] = useState({
     dataCompetencia: getDefaultCompetencia(),
     valorServico: '',
@@ -1087,17 +1092,139 @@ export default function ClienteDetalhes() {
     }
   };
 
-  const handleDownloadNfsePdf = async (emission: NfseEmission) => {
+  const nfsePdfFilename = (emission: NfseEmission) => {
+    // Número da NFS-e fica nas posições 24 a 36 da chave de acesso (50 dígitos).
+    const chave = (emission.chaveAcesso ?? '').replace(/\D/g, '');
+    const numero =
+      chave.length === 50
+        ? String(Number(chave.slice(23, 36)))
+        : emission.numeroDps || emission.dpsId;
+    return `NFSe-${numero}.pdf`;
+  };
+
+  const handleViewNfsePdf = async (emission: NfseEmission) => {
+    // Abre a aba antes do await para não ser bloqueada como pop-up.
+    const viewer = window.open('', '_blank');
+    if (viewer) viewer.opener = null;
     try {
       setNfseActionId(emission.dpsId);
       const url = await fisqalService.getNfsePdfUrl(emission.dpsId);
-      window.open(url, '_blank', 'noopener,noreferrer');
+      if (viewer) {
+        viewer.location.href = url;
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    } catch (error) {
+      viewer?.close();
+      const message =
+        error instanceof Error ? error.message : 'Erro ao abrir PDF';
+      toast.error(message);
+    } finally {
+      setNfseActionId(null);
+    }
+  };
+
+  const handleDownloadNfsePdf = async (emission: NfseEmission) => {
+    let url: string;
+    try {
+      setNfseActionId(emission.dpsId);
+      url = await fisqalService.getNfsePdfUrl(emission.dpsId);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Erro ao baixar PDF';
       toast.error(message);
+      setNfseActionId(null);
+      return;
+    }
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`Falha ao baixar o PDF (${res.status})`);
+      }
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(
+        new Blob([blob], { type: 'application/pdf' })
+      );
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = nfsePdfFilename(emission);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      globalThis.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    } catch {
+      // Fallback (ex.: CORS bloqueando o fetch): abre o PDF em nova aba para salvar por lá.
+      window.open(url, '_blank', 'noopener,noreferrer');
+      toast('Não foi possível baixar direto; o PDF foi aberto em nova aba para salvar.', {
+        icon: 'ℹ️',
+      });
     } finally {
       setNfseActionId(null);
+    }
+  };
+
+  const openNfseEmailModal = (emission: NfseEmission) => {
+    setNfseEmailTarget(emission);
+    setNfseEmailTo(cliente?.email?.trim() ?? '');
+    setNfseEmailError('');
+    setShowNfseEmailModal(true);
+  };
+
+  const closeNfseEmailModal = () => {
+    if (sendingNfseEmail) return;
+    setShowNfseEmailModal(false);
+    setNfseEmailTarget(null);
+    setNfseEmailError('');
+  };
+
+  const handleSendNfseEmail = async () => {
+    const emission = nfseEmailTarget;
+    if (!emission) return;
+    const to = nfseEmailTo.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      setNfseEmailError('Informe um e-mail válido');
+      return;
+    }
+    setNfseEmailError('');
+    setSendingNfseEmail(true);
+    try {
+      await fisqalService.sendNfseEmail({
+        to,
+        dpsId: emission.dpsId,
+        clienteNome: cliente?.razaoSocial || cliente?.nomeFantasia || undefined,
+      });
+      if (emission.id) {
+        await nfseService.updateEmailStatus(emission.id, 'sent');
+      }
+      setNfseEmissions((prev) =>
+        prev.map((item) =>
+          item.dpsId === emission.dpsId ? { ...item, emailStatus: 'sent' } : item
+        )
+      );
+      setShowNfseEmailModal(false);
+      setNfseEmailTarget(null);
+      toast.success(`NFS-e enviada para ${to}`);
+    } catch (error) {
+      if (emission.id) {
+        try {
+          await nfseService.updateEmailStatus(emission.id, 'failed');
+        } catch {
+          // mantém o erro original do envio
+        }
+      }
+      setNfseEmissions((prev) =>
+        prev.map((item) =>
+          item.dpsId === emission.dpsId
+            ? { ...item, emailStatus: 'failed' }
+            : item
+        )
+      );
+      const message =
+        error instanceof Error ? error.message : 'Falha ao enviar e-mail';
+      setNfseEmailError(message);
+      toast.error(`Falha ao enviar e-mail: ${message}`);
+    } finally {
+      setSendingNfseEmail(false);
     }
   };
 
@@ -5568,11 +5695,19 @@ export default function ClienteDetalhes() {
                                     <>
                                       <button
                                         type="button"
+                                        onClick={() => void handleViewNfsePdf(emission)}
+                                        disabled={nfseActionId === emission.dpsId}
+                                        className="text-[#004085] dark:text-blue-400 hover:underline disabled:opacity-50"
+                                      >
+                                        Visualizar PDF
+                                      </button>
+                                      <button
+                                        type="button"
                                         onClick={() => void handleDownloadNfsePdf(emission)}
                                         disabled={nfseActionId === emission.dpsId}
                                         className="text-[#004085] dark:text-blue-400 hover:underline disabled:opacity-50"
                                       >
-                                        PDF
+                                        Baixar PDF
                                       </button>
                                       <button
                                         type="button"
@@ -5582,40 +5717,17 @@ export default function ClienteDetalhes() {
                                       >
                                         XML
                                       </button>
-                                      {(emission.emailStatus === 'failed' ||
-                                        emission.emailStatus === 'pending' ||
-                                        !emission.emailStatus) && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            void (async () => {
-                                              const updated = await sendNfseEmailIfNeeded(
-                                                {
-                                                  ...emission,
-                                                  emailStatus: 'pending',
-                                                },
-                                                cliente?.email
-                                              );
-                                              setNfseEmissions((prev) =>
-                                                prev.map((item) =>
-                                                  item.id === emission.id
-                                                    ? updated
-                                                    : item
-                                                )
-                                              );
-                                              if (updated.emailStatus === 'sent') {
-                                                toast.success('E-mail reenviado');
-                                              } else {
-                                                toast.error('Falha ao enviar e-mail');
-                                              }
-                                            })();
-                                          }}
-                                          disabled={nfseActionId === emission.dpsId}
-                                          className="text-teal-700 dark:text-teal-400 hover:underline disabled:opacity-50"
-                                        >
-                                          Reenviar e-mail
-                                        </button>
-                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => openNfseEmailModal(emission)}
+                                        disabled={
+                                          nfseActionId === emission.dpsId ||
+                                          sendingNfseEmail
+                                        }
+                                        className="text-teal-700 dark:text-teal-400 hover:underline disabled:opacity-50"
+                                      >
+                                        Enviar por e-mail
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => openCancelNfseModal(emission)}
@@ -7877,6 +7989,71 @@ export default function ClienteDetalhes() {
               </button>
             </div>
           </div>
+        </AnimatedModal>
+
+        <AnimatedModal open={showNfseEmailModal} onClose={closeNfseEmailModal}>
+          <form
+            noValidate
+            className="bg-white dark:bg-slate-800 rounded-lg p-6 w-full max-w-lg mx-4 transition-colors"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSendNfseEmail();
+            }}
+          >
+            <h3 className="text-lg font-bold text-[#004085] dark:text-blue-400 mb-2">
+              Enviar NFS-e por e-mail
+            </h3>
+            <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
+              A nota será enviada com o PDF anexado, usando o modelo de e-mail da DF Estágios.
+              O e-mail cadastrado do cliente não será alterado.
+            </p>
+            <div>
+              <label
+                htmlFor="nfse-email-to"
+                className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                E-mail do destinatário
+              </label>
+              <input
+                id="nfse-email-to"
+                type="email"
+                value={nfseEmailTo}
+                onChange={(e) => {
+                  setNfseEmailTo(e.target.value);
+                  if (nfseEmailError) setNfseEmailError('');
+                }}
+                placeholder="cliente@empresa.com.br"
+                autoComplete="email"
+                disabled={sendingNfseEmail}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-slate-700 text-gray-900 dark:text-gray-100"
+              />
+              {!cliente?.email?.trim() && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                  Este cliente não tem e-mail cadastrado. Informe o e-mail para envio.
+                </p>
+              )}
+              {nfseEmailError && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{nfseEmailError}</p>
+              )}
+            </div>
+            <div className="flex justify-end gap-3 mt-6">
+              <button
+                type="button"
+                onClick={closeNfseEmailModal}
+                disabled={sendingNfseEmail}
+                className="px-4 py-2 text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={sendingNfseEmail}
+                className="px-4 py-2 bg-[#004085] dark:bg-blue-600 hover:bg-[#0056B3] dark:hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg transition-colors"
+              >
+                {sendingNfseEmail ? 'Enviando...' : 'Enviar'}
+              </button>
+            </div>
+          </form>
         </AnimatedModal>
 
         <AnimatedModal open={showCancelNfseModal} onClose={() => setShowCancelNfseModal(false)}>
