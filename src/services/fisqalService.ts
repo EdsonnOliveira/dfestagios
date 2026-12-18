@@ -55,7 +55,20 @@ async function getAuthHeaders(
   };
 }
 
-async function parseResponse<T>(res: Response): Promise<T> {
+function extractFisqalErrorMessage(value: unknown): string | null {
+  if (typeof value === 'string') {
+    return value.trim() ? value : null;
+  }
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => extractFisqalErrorMessage(item))
+      .filter((item): item is string => Boolean(item));
+    return parts.length > 0 ? parts.join('; ') : null;
+  }
+  return null;
+}
+
+export async function parseResponse<T>(res: Response): Promise<T> {
   const text = await res.text();
   let payload: unknown = null;
   if (text) {
@@ -66,20 +79,15 @@ async function parseResponse<T>(res: Response): Promise<T> {
     }
   }
   if (!res.ok) {
+    const record =
+      typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+        ? (payload as { message?: unknown; error?: unknown })
+        : null;
     const message =
-      typeof payload === 'object' &&
-      payload !== null &&
-      'message' in payload &&
-      typeof (payload as { message: unknown }).message === 'string'
-        ? (payload as { message: string }).message
-        : typeof payload === 'object' &&
-            payload !== null &&
-            'error' in payload &&
-            typeof (payload as { error: unknown }).error === 'string'
-          ? (payload as { error: string }).error
-          : typeof payload === 'string'
-            ? payload
-            : `Erro FISQAL (${res.status})`;
+      (record ? extractFisqalErrorMessage(record.message) : null) ??
+      (record ? extractFisqalErrorMessage(record.error) : null) ??
+      (typeof payload === 'string' && payload.trim() ? payload : null) ??
+      `Erro FISQAL (${res.status})`;
     throw new FisqalApiError(message, res.status);
   }
   return payload as T;

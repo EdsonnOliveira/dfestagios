@@ -67,7 +67,10 @@ export function buildEmitNfsePayload(
       tipoInscricao: '2',
       inscricaoFederal: onlyDigits(cliente.cnpj),
       razaoSocial: cliente.razaoSocial,
-      email: cliente.email,
+      // Fisqal rejeita tomador.email vazio (mínimo 1 caractere); omitir quando não houver e-mail.
+      ...(typeof cliente.email === 'string' && cliente.email.trim()
+        ? { email: cliente.email.trim() }
+        : {}),
     },
     servico: {
       codigoServico: input.codigoServico,

@@ -36,7 +36,7 @@ export interface NfseTomadorDto {
   tipoInscricao: string;
   inscricaoFederal: string;
   razaoSocial: string;
-  email: string;
+  email?: string;
 }
 
 export interface NfseServicoDto {
