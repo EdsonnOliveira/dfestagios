@@ -9,6 +9,7 @@ import AdminRoute from '../components/AdminRoute';
 import { clientesService } from '../services/firebase';
 import { mensalidadesService, Mensalidade } from '../services/mensalidadesService';
 import { fetchCnpjLookup } from '../services/brasilApiCnpj';
+import { formatPhoneBr } from '../lib/phoneMask';
 import { Cliente, ClienteFilial, FormaCaptacao, FORMA_CAPTACAO_OPTIONS } from '../types/firebase';
 import {
   formatBolsaDisplay,
@@ -250,20 +251,7 @@ export default function Clientes() {
     return numericValue;
   };
 
-  const formatTelefoneMask = (value: string) => {
-    const numericValue = value.replace(/\D/g, '');
-    let formattedValue = numericValue;
-    if (numericValue.length > 0) {
-      formattedValue = '(' + numericValue.substring(0, 2);
-    }
-    if (numericValue.length > 2) {
-      formattedValue += ') ' + numericValue.substring(2, 7);
-    }
-    if (numericValue.length > 7) {
-      formattedValue = formattedValue.substring(0, 10) + '-' + numericValue.substring(7, 11);
-    }
-    return formattedValue;
-  };
+  const formatTelefoneMask = formatPhoneBr;
 
   const lookupFilialCnpj = useCallback(async (cnpjValue: string) => {
     const digits = cnpjValue.replace(/\D/g, '');
@@ -469,23 +457,8 @@ export default function Clientes() {
 
   // Função para aplicar máscara de telefone
   const handleTelefoneChange = (value: string) => {
-    // Remove tudo que não é dígito
-    const numericValue = value.replace(/\D/g, '');
-    
-    // Aplica a máscara do telefone: (XX) XXXXX-XXXX ou (XX) XXXX-XXXX
-    let formattedValue = numericValue;
-    
-    if (numericValue.length > 0) {
-      formattedValue = '(' + numericValue.substring(0, 2);
-    }
-    if (numericValue.length > 2) {
-      formattedValue += ') ' + numericValue.substring(2, 7);
-    }
-    if (numericValue.length > 7) {
-      formattedValue = formattedValue.substring(0, 10) + '-' + numericValue.substring(7, 11);
-    }
-    
-    setFormData({...formData, telefone: formattedValue});
+    // Fixo (XX) XXXX-XXXX ou celular (XX) XXXXX-XXXX
+    setFormData({...formData, telefone: formatPhoneBr(value)});
   };
 
   const loadClientes = async () => {

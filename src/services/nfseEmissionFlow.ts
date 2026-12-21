@@ -4,11 +4,20 @@ import {
   buildEmitNfsePayload,
   competenciaFromVencimento,
   NFSE_DISCRIMINACAO_PADRAO,
+  resolveTomadorCodigoMunicipio,
 } from '../lib/nfseEmit';
+import { fetchIbgeByCep } from './viaCepService';
 import { fisqalService } from './fisqalService';
 import { fiscalSettingsService } from './fiscalSettingsService';
 import { Mensalidade } from './mensalidadesService';
 import { nfseService } from './nfseService';
+
+/** IBGE do município do tomador; consulta o CEP só quando não for Brasília. */
+export async function resolveTomadorIbge(cliente: Cliente): Promise<string | undefined> {
+  if (resolveTomadorCodigoMunicipio(cliente)) return undefined;
+  const ibge = await fetchIbgeByCep((cliente.cep ?? '').replace(/\D/g, ''));
+  return ibge || undefined;
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -116,6 +125,7 @@ export async function emitNfseForMensalidade(params: {
     serieDps: reserved.serieDps,
     idDps: reserved.idDps,
     companyId,
+    tomadorCodigoMunicipioIbge: await resolveTomadorIbge(cliente),
   });
 
   const idempotencyKey = `nfse-mensalidade-${mensalidade.id}`;

@@ -1,3 +1,5 @@
+import { formatPhoneBr, normalizeBrPhoneDigits } from '../lib/phoneMask';
+
 interface CnpjApiPayload {
   razaoSocial: string;
   nomeFantasia: string;
@@ -28,17 +30,7 @@ export interface CnpjLookupMapped {
 
 function formatPhoneFromDigits(numericValue: string): string {
   if (!numericValue) return '';
-  let formattedValue = numericValue;
-  if (numericValue.length > 0) {
-    formattedValue = '(' + numericValue.substring(0, 2);
-  }
-  if (numericValue.length > 2) {
-    formattedValue += ') ' + numericValue.substring(2, 7);
-  }
-  if (numericValue.length > 7) {
-    formattedValue = formattedValue.substring(0, 10) + '-' + numericValue.substring(7, 11);
-  }
-  return formattedValue;
+  return formatPhoneBr(normalizeBrPhoneDigits(numericValue));
 }
 
 function formatCepFromDigits(digits: string): string {

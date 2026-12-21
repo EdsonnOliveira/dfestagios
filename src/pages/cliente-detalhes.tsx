@@ -8,6 +8,7 @@ import ProtectedRoute from '../components/ProtectedRoute';
 import { clientesService, estagiariosService, vinculacoesService, clienteContratoLinksService, cancelContratoLinkTracking } from '../services/firebase';
 import { mensalidadesService, Mensalidade } from '../services/mensalidadesService';
 import { fetchCnpjLookup } from '../services/brasilApiCnpj';
+import { formatPhoneBr } from '../lib/phoneMask';
 import {
   driveStorageService,
   displayNameFromStorageName
@@ -22,6 +23,7 @@ import { fiscalSettingsService } from '../services/fiscalSettingsService';
 import { nfseService } from '../services/nfseService';
 import {
   emitNfseForMensalidade,
+  resolveTomadorIbge,
   sendNfseEmailIfNeeded,
 } from '../services/nfseEmissionFlow';
 import { NfseEmission } from '../types/fisqal';
@@ -136,14 +138,7 @@ function formatCpfDisplay(value: string | undefined): string {
   return `${n.slice(0, 3)}.${n.slice(3, 6)}.${n.slice(6, 9)}-${n.slice(9)}`;
 }
 
-function maskPhoneInput(value: string): string {
-  const n = value.replace(/\D/g, '').slice(0, 11);
-  if (n.length === 0) return '';
-  if (n.length <= 2) return `(${n}`;
-  if (n.length <= 6) return `(${n.slice(0, 2)}) ${n.slice(2)}`;
-  if (n.length <= 10) return `(${n.slice(0, 2)}) ${n.slice(2, 6)}-${n.slice(6)}`;
-  return `(${n.slice(0, 2)}) ${n.slice(2, 7)}-${n.slice(7)}`;
-}
+const maskPhoneInput = formatPhoneBr;
 
 function formatPhoneDisplay(value: string | undefined): string {
   if (!value?.trim()) return '-';
@@ -454,20 +449,7 @@ export default function ClienteDetalhes() {
     return numericValue;
   };
 
-  const formatTelefoneMask = (value: string) => {
-    const numericValue = value.replace(/\D/g, '');
-    let formattedValue = numericValue;
-    if (numericValue.length > 0) {
-      formattedValue = '(' + numericValue.substring(0, 2);
-    }
-    if (numericValue.length > 2) {
-      formattedValue += ') ' + numericValue.substring(2, 7);
-    }
-    if (numericValue.length > 7) {
-      formattedValue = formattedValue.substring(0, 10) + '-' + numericValue.substring(7, 11);
-    }
-    return formattedValue;
-  };
+  const formatTelefoneMask = formatPhoneBr;
 
   const lookupFilialCnpj = useCallback(async (cnpjValue: string) => {
     const digits = cnpjValue.replace(/\D/g, '');
@@ -1041,6 +1023,7 @@ export default function ClienteDetalhes() {
         serieDps: reserved.serieDps,
         idDps: reserved.idDps,
         companyId: settings.companyId.trim(),
+        tomadorCodigoMunicipioIbge: await resolveTomadorIbge(cliente),
       });
       const idempotencyKey =
         typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -1306,20 +1289,7 @@ export default function ClienteDetalhes() {
   };
 
   const handleTelefoneClienteChange = (value: string) => {
-    const numericValue = value.replace(/\D/g, '');
-    let formattedValue = numericValue;
-    
-    if (numericValue.length > 0) {
-      formattedValue = '(' + numericValue.substring(0, 2);
-    }
-    if (numericValue.length > 2) {
-      formattedValue += ') ' + numericValue.substring(2, 7);
-    }
-    if (numericValue.length > 7) {
-      formattedValue = formattedValue.substring(0, 10) + '-' + numericValue.substring(7, 11);
-    }
-    
-    setFormData({...formData, telefone: formattedValue});
+    setFormData({...formData, telefone: formatPhoneBr(value)});
   };
 
   const handleEdit = () => {
@@ -1329,7 +1299,7 @@ export default function ClienteDetalhes() {
       cnpj: cliente.cnpj,
       razaoSocial: cliente.razaoSocial,
       nomeFantasia: cliente.nomeFantasia,
-      telefone: cliente.telefone,
+      telefone: formatPhoneBr(cliente.telefone ?? ''),
       email: cliente.email,
       endereco: cliente.endereco ?? '',
       uf: cliente.uf ?? '',
@@ -3903,7 +3873,7 @@ export default function ClienteDetalhes() {
                           rel="noopener noreferrer"
                           className="text-sm text-gray-900 dark:text-gray-100 hover:text-green-600 dark:hover:text-green-400 hover:underline cursor-pointer transition-colors"
                         >
-                          {cliente.telefone}
+                          {formatPhoneBr(cliente.telefone)}
                         </a>
                       ) : (
                         <p className="text-sm text-gray-900 dark:text-gray-100">-</p>

@@ -1,5 +1,9 @@
 import { Cliente } from '../types/firebase';
-import { CreateNfseDpsDto, FiscalSettings } from '../types/fisqal';
+import {
+  CreateNfseDpsDto,
+  FiscalSettings,
+  NfseTomadorEnderecoDto,
+} from '../types/fisqal';
 import { onlyDigits } from '../services/fiscalSettingsService';
 
 export const NFSE_DISCRIMINACAO_PADRAO =
@@ -32,6 +36,83 @@ export function competenciaFromVencimento(dataVencimento: Date | string): string
   return `${year}-${month}-01`;
 }
 
+const CODIGO_IBGE_BRASILIA = '5300108';
+
+/** Alíquota aproximada do Simples Nacional (%) exibida na NFS-e (ME/EPP, opSimpNac=3). */
+export const PERCENTUAL_TOTAL_TRIBUTOS_SN = 6;
+
+function normalizeText(value: string | undefined): string {
+  return (value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+}
+
+/**
+ * O cadastro guarda o endereço como "LOGRADOURO, nº 46, complemento" (ver brasilApiCnpj).
+ * Sem "nº" informado, usa "S/N" porque o Fisqal exige o número.
+ */
+export function parseEnderecoCliente(endereco: string | undefined): {
+  logradouro: string;
+  numero: string;
+  complemento: string;
+} {
+  const parts = (endereco ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return { logradouro: '', numero: 'S/N', complemento: '' };
+  const [logradouro, ...rest] = parts;
+  const numeroIndex = rest.findIndex((part) => /^n[º°o]?\.?\s*\S+/i.test(part));
+  if (numeroIndex === -1) {
+    return { logradouro, numero: 'S/N', complemento: rest.join(', ') };
+  }
+  const numero = rest[numeroIndex].replace(/^n[º°o]?\.?\s*/i, '').trim() || 'S/N';
+  const complemento = rest.filter((_, index) => index !== numeroIndex).join(', ');
+  return { logradouro, numero, complemento };
+}
+
+/** Código IBGE do tomador: Brasília é resolvido localmente; demais cidades vêm de `codigoMunicipioIbge`. */
+export function resolveTomadorCodigoMunicipio(
+  cliente: Cliente,
+  codigoMunicipioIbge?: string
+): string {
+  const informado = onlyDigits(codigoMunicipioIbge ?? '');
+  if (informado.length === 7) return informado;
+  const uf = normalizeText(cliente.uf);
+  if (normalizeText(cliente.cidade) === 'BRASILIA' && (!uf || uf === 'DF')) {
+    return CODIGO_IBGE_BRASILIA;
+  }
+  return '';
+}
+
+export function buildTomadorEndereco(
+  cliente: Cliente,
+  codigoMunicipioIbge?: string
+): NfseTomadorEnderecoDto | undefined {
+  const { logradouro, numero, complemento } = parseEnderecoCliente(cliente.endereco);
+  const bairro = cliente.bairro?.trim() ?? '';
+  const cep = onlyDigits(cliente.cep ?? '');
+  const codigoMunicipio = resolveTomadorCodigoMunicipio(cliente, codigoMunicipioIbge);
+  const uf =
+    normalizeText(cliente.uf) ||
+    (codigoMunicipio === CODIGO_IBGE_BRASILIA ? 'DF' : '');
+  // Fisqal exige todos esses campos quando `endereco` é enviado; incompleto é omitido.
+  if (!logradouro || !bairro || cep.length !== 8 || codigoMunicipio.length !== 7 || uf.length !== 2) {
+    return undefined;
+  }
+  return {
+    logradouro,
+    numero,
+    ...(complemento ? { complemento } : {}),
+    bairro,
+    codigoMunicipio,
+    uf,
+    cep,
+  };
+}
+
 export function buildEmitNfsePayload(
   settings: FiscalSettings,
   cliente: Cliente,
@@ -44,8 +125,14 @@ export function buildEmitNfsePayload(
     serieDps: string;
     idDps: string;
     companyId: string;
+    /** IBGE do município do tomador (7 dígitos), quando não for Brasília. */
+    tomadorCodigoMunicipioIbge?: string;
   }
 ): CreateNfseDpsDto {
+  const tomadorEndereco = buildTomadorEndereco(
+    cliente,
+    input.tomadorCodigoMunicipioIbge
+  );
   const codigoNbs = onlyDigits(settings.defaultCodigoNbs).slice(0, 9);
   return {
     companyId: input.companyId,
@@ -71,6 +158,7 @@ export function buildEmitNfsePayload(
       ...(typeof cliente.email === 'string' && cliente.email.trim()
         ? { email: cliente.email.trim() }
         : {}),
+      ...(tomadorEndereco ? { endereco: tomadorEndereco } : {}),
     },
     servico: {
       codigoServico: input.codigoServico,
@@ -80,6 +168,9 @@ export function buildEmitNfsePayload(
     },
     valores: {
       valorServico: input.valorServico,
+      ...(settings.opSimpNac.trim() === '3'
+        ? { percentualTotalTributosSimplesNacional: PERCENTUAL_TOTAL_TRIBUTOS_SN }
+        : {}),
     },
   };
 }

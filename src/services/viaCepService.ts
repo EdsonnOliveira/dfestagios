@@ -15,6 +15,21 @@ export interface ViaCepMapped {
   uf: string;
 }
 
+/** Código IBGE (7 dígitos) do município do CEP, ou '' quando indisponível. */
+export async function fetchIbgeByCep(digits: string): Promise<string> {
+  if (digits.length !== 8) return '';
+  try {
+    const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
+    if (!res.ok) return '';
+    const data = (await res.json()) as ViaCepPayload & { ibge?: string };
+    if (data.erro) return '';
+    const ibge = String(data.ibge ?? '').replace(/\D/g, '');
+    return ibge.length === 7 ? ibge : '';
+  } catch {
+    return '';
+  }
+}
+
 export async function fetchCepLookup(digits: string): Promise<ViaCepMapped | null> {
   if (digits.length !== 8) return null;
   const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`);

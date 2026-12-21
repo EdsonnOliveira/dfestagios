@@ -32,11 +32,23 @@ export interface CertificateTestResponse {
   communicationTestPassed: boolean;
 }
 
+export interface NfseTomadorEnderecoDto {
+  logradouro: string;
+  numero: string;
+  complemento?: string;
+  bairro: string;
+  codigoMunicipio: string;
+  uf: string;
+  cep: string;
+}
+
 export interface NfseTomadorDto {
   tipoInscricao: string;
   inscricaoFederal: string;
   razaoSocial: string;
   email?: string;
+  inscricaoMunicipal?: string;
+  endereco?: NfseTomadorEnderecoDto;
 }
 
 export interface NfseServicoDto {
@@ -48,6 +60,8 @@ export interface NfseServicoDto {
 
 export interface NfseValoresDto {
   valorServico: number;
+  /** % aproximado do total de tributos do Simples Nacional (pTotTribSN); obrigatório com opSimpNac=3. */
+  percentualTotalTributosSimplesNacional?: number;
 }
 
 export interface CreateNfseDpsDto {
